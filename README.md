@@ -46,7 +46,7 @@ Copy-Item -LiteralPath $rules -Destination .\final\rules\yara-forge-core-2026112
 ## Analyze one dump
 
 ```powershell
-.\.venv\Scripts\python.exe .\poc_memory_rules.py -f "D:\dumps\memory.dmp" --output ".\output"
+.\.venv\Scripts\python.exe .\poc_memory_rules.py -f "<path-to-memory-dump>" --output ".\output"
 ```
 
 Open `output/<dump-name>/report.html`. The same directory contains `report.json` and the original plugin outputs in `raw/`. The terminal prints the verdict and HTML path. Passing a directory with multiple dumps also creates `summary.html` and `summary.csv`.
@@ -58,8 +58,6 @@ Open `output/<dump-name>/report.html`. The same directory contains `report.json`
 | `--platform windows` or `--platform linux` | Set the OS when automatic detection cannot identify it |
 | `--baseline <profile.json>` | Compare with a custom baseline |
 | `--baseline none` | Skip baseline comparison |
-
-Keep a VMware `.vmem` file beside its matching `.vmsn` or `.vmss` when the capture includes one.
 
 ## Read the result
 
