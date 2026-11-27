@@ -1,0 +1,45 @@
+{
+  "version": 3,
+  "source": "Windows 10 Pro 19045.6466 x64, one VMware desktop VM",
+  "platform": "windows",
+  "samples": 6,
+  "yara_rules_sha256": "342de234eedfcdc02c767da571d3c73582508e586f027b875d3d3132d81a853e",
+  "rules": {
+    "rated_yara_must_be_zero": {
+      "why": "Count of high or critical rules eligible for memory scanning on this OS."
+    },
+    "correlated_psscan_only_malfind_must_be_zero": {
+      "why": "Count of PIDs found only by psscan and also flagged by malfind. This correlation is a heuristic."
+    }
+  },
+  "tolerance_interval": {
+    "metric": "pslist",
+    "method": "observed minimum and maximum",
+    "lo": 109,
+    "hi": 118,
+    "used_for_decision": false,
+    "note": "Six desktop captures from one VM."
+  },
+  "observed_ranges": {
+    "pslist_processes": [
+      109,
+      118
+    ],
+    "psscan_processes": [
+      117,
+      132
+    ],
+    "psscan_only_count": [
+      1,
+      23
+    ],
+    "network_records": [
+      66,
+      289
+    ],
+    "malfind_records": [
+      2,
+      2
+    ]
+  }
+}
