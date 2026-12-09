@@ -1,70 +1,50 @@
 # Memory Dump Analysis
 
-Project 1 prototype for analyzing saved memory dumps. It reads process, network, and memory artifacts with Volatility-compatible plugins, scans the dump with YARA, and generates a standalone HTML report for each input. MemProcFS can optionally cross-check the process list.
+Analyze saved memory dumps offline with Volatility-compatible plugins and YARA-X. The tool writes HTML, JSON and CSV reports. MemProcFS can optionally cross-check process IDs.
 
 ## Setup on Windows
 
-Clone this repository and open PowerShell in the repository root. Use Python 3.10 or newer.
+Use Python 3.10 or newer from the repository root. Install the dependencies and make a Windows x64 `vol-rs.exe` and local Windows symbols available. The command below accepts the path to your engine. [vol-rs build and symbol setup](https://github.com/zxcvbbq/vol-rs)
 
 ```powershell
 py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r .\final\requirements.txt
+$python = '.\.venv\Scripts\python.exe'
+& $python -m pip install -r .\final\requirements.txt
+& $python .\poc_memory_rules.py -f '<path-to-memory-dump>' --volatility '<path-to-vol-rs.exe>' --output .\output
 ```
 
-### Install the analysis engine
-
-Build the Windows x64 executable from [zxcvbbq/vol-rs](https://github.com/zxcvbbq/vol-rs/tree/fb4a2eef09ea81312ee94c933989c20f6ea34245). Run the following from a PowerShell session with Rust and the Visual Studio C++ build tools available.
-
-```powershell
-git clone https://github.com/zxcvbbq/vol-rs.git ..\vol-rs
-git -C ..\vol-rs checkout fb4a2eef09ea81312ee94c933989c20f6ea34245
-cargo build --release --locked --manifest-path ..\vol-rs\Cargo.toml
-New-Item -ItemType Directory -Force .\final\tools | Out-Null
-Copy-Item ..\vol-rs\target\release\vol-rs.exe .\final\tools\vol-rs.exe
-```
-
-Use `--volatility <path-to-executable>` to select a different compatible engine. Make the symbols for the dump available to the engine. See the [vol-rs symbol setup](https://github.com/zxcvbbq/vol-rs/tree/fb4a2eef09ea81312ee94c933989c20f6ea34245#symbols).
-
-### Download the default YARA rules
-
-The default Windows baseline references the exact YARA Forge Core rule pack below. If you already have a rule file or folder, pass its path with `--yara` instead.
-
-```powershell
-$rulesTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("memory-dump-rules-" + [guid]::NewGuid())
-New-Item -ItemType Directory $rulesTemp | Out-Null
-$archive = Join-Path $rulesTemp "core.zip"
-Invoke-WebRequest "https://github.com/YARAHQ/yara-forge/releases/download/20261122/yara-forge-rules-core.zip" -OutFile $archive
-Expand-Archive -LiteralPath $archive -DestinationPath $rulesTemp
-$rules = Join-Path $rulesTemp "packages/core/yara-rules-core.yar"
-$expected = "342de234eedfcdc02c767da571d3c73582508e586f027b875d3d3132d81a853e"
-if ((Get-FileHash -LiteralPath $rules -Algorithm SHA256).Hash -ne $expected) {
-    throw "Unexpected YARA rule pack SHA-256"
-}
-Copy-Item -LiteralPath $rules -Destination .\final\rules\yara-forge-core-20261122.yar
-```
-
-## Analyze one dump
-
-```powershell
-.\.venv\Scripts\python.exe .\poc_memory_rules.py -f "<path-to-memory-dump>" --output ".\output"
-```
-
-Open `output/<dump-name>/report.html`. The same directory contains `report.json` and the original plugin outputs in `raw/`. The terminal prints the verdict and HTML path. Passing a directory with multiple dumps also creates `summary.html` and `summary.csv`.
+The default scan compiles the bundled 15 rules once and scans each dump once. Open `output/<dump-name>/report.html`. The same directory contains `report.json` and plugin output in `raw/`. FileScan paths are processed in memory and the report records only aggregate evidence from that plugin. An input directory also produces `summary.html` and `summary.csv`. Use authorized dumps and keep detailed outputs local.
 
 | Option | Use |
 | --- | --- |
-| `--yara <file-or-folder>` | Use a different set of YARA rules |
-| `--memprocfs` | Cross-check process IDs with MemProcFS. Install `memprocfs` in the Python environment first |
+| `--yara <file-or-folder>` | Supply a custom set of self-contained YARA rules |
+| `--memprocfs` | Cross-check process IDs using the optional `memprocfs` Python binding |
 | `--platform windows` or `--platform linux` | Set the OS when automatic detection cannot identify it |
-| `--baseline <profile.json>` | Compare with a custom baseline |
-| `--baseline none` | Skip baseline comparison |
+| `--baseline <profile.json>` | Compare with a custom profile |
+| `--baseline none` | Run without baseline comparison |
 
-## Read the result
+## Read the verdict
 
-- `Malicious` indicates a configured YARA rule eligible for memory scanning matched, or the same process ID was found only by PsScan and flagged by Malfind.
-- `Safe` means the required checks completed without a finding that met those criteria.
-- `Review` means required data was incomplete and no finding met those criteria.
+| Verdict | Policy 5 behavior |
+| --- | --- |
+| `Malicious` | A verified Cobalt Strike pattern cluster, corroborated RedLine indicators, or a verified ransomware rule pair corroborated by Windows file objects meets the configured threshold. |
+| `Review/required` | Ambiguous evidence calls for a human assessment and receives a `case_key`. |
+| `Review/technical_block` | A required check is incomplete and there is insufficient positive evidence to decide. |
+| `Review/coverage_gap` | The applicable Windows profile could not validate the result. Check the report for the unmet condition. |
+| `Safe` | Required checks completed and configured indicators were below the decision thresholds. The default Windows profile also requires matching kernel, engine, policy, YARA-X version and rule hashes. |
 
-Baseline status is reported separately. The bundled profile describes six captures from one Windows desktop VM. It is tied to the pinned YARA rule pack.
+## Tests and baseline demo
 
-Use authorized dumps and keep both dumps and generated reports private when they contain sensitive data.
+```powershell
+& $python -m unittest discover -s tests -v
+& $python -m final.baseline.windows_v6.demo
+```
+
+The demo reads saved counts and decisions from an 11-image regression run. Six controls came from one desktop VM and five images were labeled positive from their scenarios. The run classified six controls as `Safe` and four positives as `Malicious`. One positive remained `Review/coverage_gap` and no case entered the manual review queue. These counts describe the regression corpus. [Results](final/baseline/windows_v6/results.json) · [Profile](final/baseline/windows_v6/profile.json) · [Rule catalog](final/rules/README.md)
+
+To reproduce the baseline evaluation, place your authorized copies of the inputs at the relative paths in `final/baseline/windows_v6/samples.json`. Run the scanner over that corpus with the matching engine and local symbols. Then pass the local output directory to the evaluator and demo.
+
+```powershell
+& $python -m final.baseline.windows_v6.evaluate .\output
+& $python -m final.baseline.windows_v6.demo .\output
+```

@@ -1,0 +1,16 @@
+{
+  "reference_basis": "The six desktop snapshots are clean controls from one VM. The five challenge captures have a positive label at sample level based on scenario provenance. A positive reference label does not validate any individual finding.",
+  "samples": [
+    {"path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_earlyboot04.vmem", "reference": "clean_control", "sha256": "b9ad6038d8b721475bb8d68c2ff5f488208ccfff06b6387f0f7677eee1a694b9", "vmsn_sha256": "89114af4ed89628a0555fd5a42aa9420b8a47adcacd9ee7089a8e2d8daab0874"},
+    {"path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_offline02.vmem", "reference": "clean_control", "sha256": "a7f827ff8a287724708eaca88b80ee22035e017fcda214f46bb9bf08fc63afc6", "vmsn_sha256": "1335ab3c2da5b4e9f03e9aa9355fb723cb55cdb9260e08a9f86802631dc3dc73"},
+    {"path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_resumed03.vmem", "reference": "clean_control", "sha256": "08e556a171fbbab55a9cd3af8b73b3fa3b489b2af791963d38ce5b039a7ae270", "vmsn_sha256": "5251e3b189f1e8aa255481d61f84233d6c4c96e60f45124f5e49d07ff4af43ca"},
+    {"path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_resumed06.vmem", "reference": "clean_control", "sha256": "1920c3d1f80b1deb85ec95fa9a4fde8b1f176422201ba5840f59a02acde3e4ab", "vmsn_sha256": "163d96298bfddd0948db26330eefc894a9ebb827b154c0c49f6e35ff8f722583"},
+    {"path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_settled01.vmem", "reference": "clean_control", "sha256": "e2d2587ef3822857f58bd70a8ab5b505eae4f240806210416e1f62d794066dc2", "vmsn_sha256": "c58300723238e44985625b68c10862293a0d4ef9d44d8c5675f2e50e58e57aed"},
+    {"path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_settled05.vmem", "reference": "clean_control", "sha256": "2f7804203998726327780b8d200df0e00f21c7186f3bf4a24dea41909a2be6a6", "vmsn_sha256": "857e49752a1c3657ccbace305ac025957de6d583ee369aa8d3d4c4852192b2ce"},
+    {"path": "Mau_memory_dump/13Cubed_2025/memory.dmp", "reference": "scenario_positive", "sha256": "ed03fdeb9add7d56868777d31608c0be471f492a8dd63f22d48172b90e375543"},
+    {"path": "Mau_memory_dump/RedLine/MemoryDump.mem", "reference": "scenario_positive", "sha256": "2b3cedfd0b0573e174ab97d38f8cde09fa7c8d3154205cde514aee6e7cc4c9d2"},
+    {"path": "Mau_memory_dump/RansomCare/ransomcare5.dmp", "reference": "scenario_positive", "sha256": "078a7fa5dd01c8af4401c3e9d98b63ca0edd3dccd92f5bba80ecf3515494c0e1"},
+    {"path": "Mau_memory_dump/Mjolnir_2025_Nov17/Nov17memdump.mem", "reference": "scenario_positive", "sha256": "ab809e365761358997e5b730fcfbc13474b641e05b02ddf0b3266ab6d44ae341"},
+    {"path": "Mau_memory_dump/Mjolnir_2025_Nov25/Nov25-TH25-2-memdump.mem", "reference": "scenario_positive", "sha256": "d773565e18bed07e4c767c6a5b48210963ff2052ff98e3f8d48e8424766d9938"}
+  ]
+}

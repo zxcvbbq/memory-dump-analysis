@@ -1,0 +1,546 @@
+{
+  "profile_version": 6,
+  "decision_policy": 5,
+  "volatility_engine_sha256": "ccffb5ccf97520c35d588addd7bc772eb7e311060b1f7727b3d349e9457be931",
+  "yara_engine_version": "1.25.0",
+  "evaluated": 11,
+  "by_reference": {
+    "clean_control": {
+      "Safe": 6
+    },
+    "scenario_positive": {
+      "Malicious": 4,
+      "Review": 1
+    }
+  },
+  "review_status": {
+    "not_required": 10,
+    "coverage_gap": 1
+  },
+  "complete_required_checks": 11,
+  "clean_flagged_malicious": 0,
+  "positive_returned_safe": 0,
+  "samples": [
+    {
+      "path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_earlyboot04.vmem",
+      "sha256": "b9ad6038d8b721475bb8d68c2ff5f488208ccfff06b6387f0f7677eee1a694b9",
+      "size_bytes": 4294967296,
+      "reference": "clean_control",
+      "kernel_symbol_id": "F57E740B088E5056E8AF0772F1CC5BEB-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 22
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 118
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 119
+        },
+        "network": {
+          "status": "success",
+          "rows": 83
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 2
+        }
+      },
+      "yara_status": "no_match",
+      "matched_rules": [],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [],
+      "supporting_indicators": [],
+      "review_rules": [],
+      "verdict": "Safe",
+      "reason": "Required checks completed. None of the configured malware indicators met the decision thresholds.",
+      "human_review_status": "not_required",
+      "baseline_status": "pass"
+    },
+    {
+      "path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_offline02.vmem",
+      "sha256": "a7f827ff8a287724708eaca88b80ee22035e017fcda214f46bb9bf08fc63afc6",
+      "size_bytes": 4294967296,
+      "reference": "clean_control",
+      "kernel_symbol_id": "F57E740B088E5056E8AF0772F1CC5BEB-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 22
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 112
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 117
+        },
+        "network": {
+          "status": "success",
+          "rows": 66
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 2
+        }
+      },
+      "yara_status": "no_match",
+      "matched_rules": [],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [],
+      "supporting_indicators": [],
+      "review_rules": [],
+      "verdict": "Safe",
+      "reason": "Required checks completed. None of the configured malware indicators met the decision thresholds.",
+      "human_review_status": "not_required",
+      "baseline_status": "pass"
+    },
+    {
+      "path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_resumed03.vmem",
+      "sha256": "08e556a171fbbab55a9cd3af8b73b3fa3b489b2af791963d38ce5b039a7ae270",
+      "size_bytes": 4294967296,
+      "reference": "clean_control",
+      "kernel_symbol_id": "F57E740B088E5056E8AF0772F1CC5BEB-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 22
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 111
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 119
+        },
+        "network": {
+          "status": "success",
+          "rows": 82
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 2
+        }
+      },
+      "yara_status": "no_match",
+      "matched_rules": [],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [],
+      "supporting_indicators": [],
+      "review_rules": [],
+      "verdict": "Safe",
+      "reason": "Required checks completed. None of the configured malware indicators met the decision thresholds.",
+      "human_review_status": "not_required",
+      "baseline_status": "pass"
+    },
+    {
+      "path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_resumed06.vmem",
+      "sha256": "1920c3d1f80b1deb85ec95fa9a4fde8b1f176422201ba5840f59a02acde3e4ab",
+      "size_bytes": 4294967296,
+      "reference": "clean_control",
+      "kernel_symbol_id": "F57E740B088E5056E8AF0772F1CC5BEB-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 22
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 110
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 129
+        },
+        "network": {
+          "status": "success",
+          "rows": 125
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 2
+        }
+      },
+      "yara_status": "no_match",
+      "matched_rules": [],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [],
+      "supporting_indicators": [],
+      "review_rules": [],
+      "verdict": "Safe",
+      "reason": "Required checks completed. None of the configured malware indicators met the decision thresholds.",
+      "human_review_status": "not_required",
+      "baseline_status": "pass"
+    },
+    {
+      "path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_settled01.vmem",
+      "sha256": "e2d2587ef3822857f58bd70a8ab5b505eae4f240806210416e1f62d794066dc2",
+      "size_bytes": 4294967296,
+      "reference": "clean_control",
+      "kernel_symbol_id": "F57E740B088E5056E8AF0772F1CC5BEB-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 22
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 118
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 124
+        },
+        "network": {
+          "status": "success",
+          "rows": 289
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 2
+        }
+      },
+      "yara_status": "no_match",
+      "matched_rules": [],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [],
+      "supporting_indicators": [],
+      "review_rules": [],
+      "verdict": "Safe",
+      "reason": "Required checks completed. None of the configured malware indicators met the decision thresholds.",
+      "human_review_status": "not_required",
+      "baseline_status": "pass"
+    },
+    {
+      "path": "Mau_memory_dump/Desktop_baseline/clean_win10_19045_settled05.vmem",
+      "sha256": "2f7804203998726327780b8d200df0e00f21c7186f3bf4a24dea41909a2be6a6",
+      "size_bytes": 4294967296,
+      "reference": "clean_control",
+      "kernel_symbol_id": "F57E740B088E5056E8AF0772F1CC5BEB-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 22
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 109
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 132
+        },
+        "network": {
+          "status": "success",
+          "rows": 94
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 2
+        }
+      },
+      "yara_status": "no_match",
+      "matched_rules": [],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [],
+      "supporting_indicators": [],
+      "review_rules": [],
+      "verdict": "Safe",
+      "reason": "Required checks completed. None of the configured malware indicators met the decision thresholds.",
+      "human_review_status": "not_required",
+      "baseline_status": "pass"
+    },
+    {
+      "path": "Mau_memory_dump/13Cubed_2025/memory.dmp",
+      "sha256": "ed03fdeb9add7d56868777d31608c0be471f492a8dd63f22d48172b90e375543",
+      "size_bytes": 4293816320,
+      "reference": "scenario_positive",
+      "kernel_symbol_id": "EE7F3589470BE2A44AE38D55F7ABC10E-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 21
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 160
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 167
+        },
+        "network": {
+          "status": "success",
+          "rows": 0
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 16
+        },
+        "filescan": {
+          "status": "success",
+          "rows": 7129
+        }
+      },
+      "yara_status": "success",
+      "matched_rules": [
+        "CAPE_Quasarrat_Kingrat",
+        "PROJECT_Ransomware_File_Artifacts",
+        "PROJECT_Ransomware_Note_Text",
+        "PROJECT_REvil_Opcode_Cluster",
+        "SIGNATURE_BASE_HKTL_Mimikatz_Skeletonkey_In_Memory_Aug20_1",
+        "SIGNATURE_BASE_APT_Backdoor_SUNBURST_1",
+        "VOLEXITY_Malware_Win_Cobaltstrike_D"
+      ],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [
+        "VOLEXITY_Malware_Win_Cobaltstrike_D"
+      ],
+      "supporting_indicators": [],
+      "review_rules": [
+        "PROJECT_REvil_Opcode_Cluster"
+      ],
+      "verdict": "Malicious",
+      "reason": "A verified Cobalt Strike rule met the six-pattern proximity threshold.",
+      "human_review_status": "not_required",
+      "baseline_status": "not_applicable"
+    },
+    {
+      "path": "Mau_memory_dump/RedLine/MemoryDump.mem",
+      "sha256": "2b3cedfd0b0573e174ab97d38f8cde09fa7c8d3154205cde514aee6e7cc4c9d2",
+      "size_bytes": 2147483648,
+      "reference": "scenario_positive",
+      "kernel_symbol_id": "68A17FAF3012B7846079AEECDBE0A583-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 20
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 100
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 103
+        },
+        "network": {
+          "status": "success",
+          "rows": 113
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 3
+        }
+      },
+      "yara_status": "no_match",
+      "matched_rules": [],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [],
+      "supporting_indicators": [
+        {
+          "id": "REDLINE_PROCESS_MEMORY_NETWORK",
+          "pid": 5896
+        }
+      ],
+      "review_rules": [],
+      "verdict": "Malicious",
+      "reason": "RedLine scenario indicators aligned for PID 5896. PsList identified oneetx.exe with a rundll32.exe child, Malfind flagged the same process, and NetScan attributed the known TCP endpoint to that process after it started.",
+      "human_review_status": "not_required",
+      "baseline_status": "not_applicable"
+    },
+    {
+      "path": "Mau_memory_dump/RansomCare/ransomcare5.dmp",
+      "sha256": "078a7fa5dd01c8af4401c3e9d98b63ca0edd3dccd92f5bba80ecf3515494c0e1",
+      "size_bytes": 8588951552,
+      "reference": "scenario_positive",
+      "kernel_symbol_id": "5B396742883C48D0AB74C7374DEEE916-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 21
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 120
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 134
+        },
+        "network": {
+          "status": "success",
+          "rows": 62
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 11
+        },
+        "filescan": {
+          "status": "success",
+          "rows": 3834
+        }
+      },
+      "yara_status": "success",
+      "matched_rules": [
+        "PROJECT_Ransomware_File_Artifacts",
+        "PROJECT_Ransomware_Note_Text"
+      ],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [],
+      "supporting_indicators": [],
+      "review_rules": [],
+      "verdict": "Review",
+      "reason": "Windows kernel symbol ID differs from the clean controls.",
+      "human_review_status": "coverage_gap",
+      "baseline_status": "not_applicable"
+    },
+    {
+      "path": "Mau_memory_dump/Mjolnir_2025_Nov17/Nov17memdump.mem",
+      "sha256": "ab809e365761358997e5b730fcfbc13474b641e05b02ddf0b3266ab6d44ae341",
+      "size_bytes": 9663676416,
+      "reference": "scenario_positive",
+      "kernel_symbol_id": "606FF669409B00F7FC8C61A9C1670129-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 20
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 200
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 211
+        },
+        "network": {
+          "status": "success",
+          "rows": 155
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 574
+        },
+        "filescan": {
+          "status": "success",
+          "rows": 7884
+        }
+      },
+      "yara_status": "success",
+      "matched_rules": [
+        "CAPE_Quasarrat_Kingrat",
+        "PROJECT_Ransomware_File_Artifacts",
+        "PROJECT_Ransomware_Note_Text",
+        "SIGNATURE_BASE_APT_Backdoor_SUNBURST_1"
+      ],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [
+        "PROJECT_Ransomware_File_Artifacts",
+        "PROJECT_Ransomware_Note_Text"
+      ],
+      "supporting_indicators": [
+        {
+          "id": "RANSOMWARE_NOTE_AND_RENAMED_FILES",
+          "suffix": ".ryk",
+          "notes": 11,
+          "note_directories": 11,
+          "renamed_files": 32,
+          "renamed_directories": 20,
+          "original_extensions": 7
+        }
+      ],
+      "review_rules": [],
+      "verdict": "Malicious",
+      "reason": "YARA-X ransom-note and filename matches were corroborated by repeated note objects and renamed documents in FileScan.",
+      "human_review_status": "not_required",
+      "baseline_status": "not_applicable"
+    },
+    {
+      "path": "Mau_memory_dump/Mjolnir_2025_Nov25/Nov25-TH25-2-memdump.mem",
+      "sha256": "d773565e18bed07e4c767c6a5b48210963ff2052ff98e3f8d48e8424766d9938",
+      "size_bytes": 9663676416,
+      "reference": "scenario_positive",
+      "kernel_symbol_id": "606FF669409B00F7FC8C61A9C1670129-1",
+      "plugins": {
+        "info": {
+          "status": "success",
+          "rows": 20
+        },
+        "pslist": {
+          "status": "success",
+          "rows": 217
+        },
+        "psscan": {
+          "status": "success",
+          "rows": 220
+        },
+        "network": {
+          "status": "success",
+          "rows": 166
+        },
+        "malfind": {
+          "status": "success",
+          "rows": 1289
+        },
+        "filescan": {
+          "status": "success",
+          "rows": 9372
+        }
+      },
+      "yara_status": "success",
+      "matched_rules": [
+        "CAPE_Quasarrat_Kingrat",
+        "PROJECT_Ransomware_File_Artifacts",
+        "PROJECT_Ransomware_Note_Text",
+        "SIGNATURE_BASE_APT_Backdoor_SUNBURST_1"
+      ],
+      "correlated_processes": 0,
+      "missing_checks": [],
+      "supporting_rules": [
+        "PROJECT_Ransomware_File_Artifacts",
+        "PROJECT_Ransomware_Note_Text"
+      ],
+      "supporting_indicators": [
+        {
+          "id": "RANSOMWARE_NOTE_AND_RENAMED_FILES",
+          "suffix": ".ry",
+          "notes": 3,
+          "note_directories": 3,
+          "renamed_files": 6,
+          "renamed_directories": 6,
+          "original_extensions": 6
+        },
+        {
+          "id": "RANSOMWARE_NOTE_AND_RENAMED_FILES",
+          "suffix": ".ryk",
+          "notes": 3,
+          "note_directories": 3,
+          "renamed_files": 145,
+          "renamed_directories": 25,
+          "original_extensions": 6
+        }
+      ],
+      "review_rules": [],
+      "verdict": "Malicious",
+      "reason": "YARA-X ransom-note and filename matches were corroborated by repeated note objects and renamed documents in FileScan.",
+      "human_review_status": "not_required",
+      "baseline_status": "not_applicable"
+    }
+  ]
+}

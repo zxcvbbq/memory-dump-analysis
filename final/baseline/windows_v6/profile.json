@@ -1,0 +1,40 @@
+{
+  "version": 6,
+  "platform": "windows",
+  "source": "Six Windows 10 Pro 19045.6466 x64 captures from one VMware desktop VM",
+  "design": "Only clean controls establish the profile. All 11 labeled Windows images are evaluated separately in results.json.",
+  "samples": 6,
+  "decision_policy": 5,
+  "kernel_symbol_id": "F57E740B088E5056E8AF0772F1CC5BEB-1",
+  "volatility_engine_sha256": "ccffb5ccf97520c35d588addd7bc772eb7e311060b1f7727b3d349e9457be931",
+  "yara_engine_version": "1.25.0",
+  "yara_rule_sha256s": [
+    "ba2402e42fb4ce5d24471dd701dc4eb79ac16ba5e5adf5c3c315d3f265310efe",
+    "07eca188317fd989cb295895dd003407a29971643d224e898b4e3bf0b748c7a4",
+    "e5f7ddb879cd9cef58c06a5418c6e8844e36c05daf0dfbe3aba5404a4b1e95ab",
+    "c43f993d53f20181ee1a80797097023b589ba4ce64d9355fa6171229be697e1d",
+    "feec74ea8a3a8a8e4b7acd4250ece3b96b76e99f81343f78c56cf8d5c305fd85",
+    "6eb5fb9f9aa4917f6aa10b46ad90eef7808c5074f583b0f8a7d485c25f68ea8b",
+    "a73cbb018c94f42e10c708a8aa84e59fe42e49d06090719e5d5ae2c16a2cedfb",
+    "6c90a61728b07324c82b17f7bcdf34884e3ca69d17081e5f3adb57d6c0ef3033"
+  ],
+  "rules": {
+    "rated_yara_must_be_zero": {
+      "why": "All six clean controls had zero approved signature clusters supporting Malicious."
+    },
+    "review_yara_must_be_zero": {
+      "why": "All six clean controls had zero approved ambiguous signature clusters."
+    },
+    "correlated_psscan_only_malfind_must_be_zero": {
+      "why": "All six clean controls had zero PIDs found only by PsScan, without a recorded exit time, and also flagged by Malfind."
+    }
+  },
+  "tolerance_interval": {
+    "metric": "pslist",
+    "method": "observed minimum and maximum",
+    "lo": 109,
+    "hi": 118,
+    "used_for_decision": false,
+    "note": "Descriptive counts from one VMware desktop VM."
+  }
+}

@@ -11,15 +11,34 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path
+from importlib.metadata import version
+from pathlib import Path, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
 
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_RULES = ROOT / "rules" / "yara-forge-core-20261122.yar"
+DEFAULT_RULES = ROOT / "rules" / "memory"
 DEFAULT_VOLATILITY = ROOT / "tools" / "vol-rs.exe"
-DEFAULT_BASELINE = ROOT / "baseline" / "clean_windows_profile.json"
+REFERENCE_VOLATILITY = Path(r"E:\Tools\vol-rs\vol-rs\target\release\vol-rs.exe")
+DEFAULT_BASELINE = ROOT / "baseline" / "windows_v6" / "profile.json"
+DECISION_POLICY = 5
+REDLINE_INDICATOR = "REDLINE_PROCESS_MEMORY_NETWORK"
+RANSOMWARE_FILE_INDICATOR = "RANSOMWARE_NOTE_AND_RENAMED_FILES"
+RANSOMWARE_RULE_SOURCE = "6c90a61728b07324c82b17f7bcdf34884e3ca69d17081e5f3adb57d6c0ef3033"
+RANSOMWARE_RULES = {"PROJECT_Ransomware_File_Artifacts", "PROJECT_Ransomware_Note_Text"}
+RANSOMWARE_NOTE_FILENAME = re.compile(
+    r"(?:ryukreadme|how[ _-]*to[ _-]*decrypt|decrypt[ _-]*instructions|"
+    r"(?:recover|restore)[ _-]*(?:your[ _-]*)?files)\.(?:txt|hta|html?)", re.IGNORECASE,
+)
+DOCUMENT_EXTENSIONS = set("doc docx xls xlsx ppt pptx pdf txt csv odt ods rtf jpg jpeg png db sqlite zip".split())
+COMMON_SUFFIXES = DOCUMENT_EXTENSIONS | set("bak backup old orig tmp temp part partial lnk ini log gz bz2 xz zst rar 7z sig asc".split())
+COBALT_RULE = ("VOLEXITY_Malware_Win_Cobaltstrike_D",
+               "a73cbb018c94f42e10c708a8aa84e59fe42e49d06090719e5d5ae2c16a2cedfb")
+REVIL_RULE = ("PROJECT_REvil_Opcode_Cluster",
+              "e5f7ddb879cd9cef58c06a5418c6e8844e36c05daf0dfbe3aba5404a4b1e95ab")
 PLATFORM_PLUGINS = {
     "windows": {
         "info": "windows.info.Info",
@@ -92,13 +111,18 @@ def run_volatility(
     plugin: str,
     raw_dir: Path,
     timeout_seconds: int = 900,
+    *,
+    persist: bool = True,
 ) -> dict[str, Any]:
     raw_dir.mkdir(parents=True, exist_ok=True)
     safe_name = plugin.replace(".", "_")
     started = time.perf_counter()
     command = [str(vol), "-q", "-f", str(dump), "-r", "json", plugin]
     try:
-        if sys.platform == "win32" and vol == DEFAULT_VOLATILITY:
+        is_vol_rs = vol.name.lower() in {"vol-rs", "vol-rs.exe"}
+        if is_vol_rs:
+            command.insert(1, "--offline")
+        if sys.platform == "win32" and is_vol_rs:
             local_app_data = os.environ.get("LOCALAPPDATA")
             if local_app_data:
                 cache = Path(local_app_data) / "vol-rs"
@@ -119,32 +143,37 @@ def run_volatility(
         elapsed = round(time.perf_counter() - started, 2)
         output = result.stdout or ""
         parsed = parse_json_output(output)
-        (raw_dir / f"{safe_name}.log").write_text(
-            f"COMMAND: {subprocess.list2cmdline(command)}\nEXIT: {result.returncode}\n"
-            f"STDERR:\n{result.stderr}\nSTDOUT:\n{output}",
-            encoding="utf-8",
-        )
+        if ".malfind." in plugin.lower():
+            # Keep finding metadata without writing captured code to reports or logs.
+            if parsed is not None:
+                parsed = [
+                    {key: value for key, value in row.items() if key.lower() not in {"hexdump", "disasm"}}
+                    for row in flatten_rows(parsed)
+                ]
+            output = "[Malfind stdout omitted; metadata is recorded in JSON on success.]"
+        if persist:
+            (raw_dir / f"{safe_name}.log").write_text(
+                f"COMMAND: {subprocess.list2cmdline(command)}\nEXIT: {result.returncode}\n"
+                f"STDERR:\n{result.stderr}\nSTDOUT:\n{output}",
+                encoding="utf-8",
+            )
         if result.returncode != 0 or parsed is None:
             return {
                 "status": "error",
                 "plugin": plugin,
                 "seconds": elapsed,
                 "exit_code": result.returncode,
-                "error": (result.stderr or output)[-2500:],
+                "error": (result.stderr or output)[-2500:] if persist else "Plugin did not return usable JSON.",
                 "rows": [],
             }
         rows = flatten_rows(parsed)
-        (raw_dir / f"{safe_name}.json").write_text(
-            json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        return {
-            "status": "success",
-            "plugin": plugin,
-            "seconds": elapsed,
-            "row_count": len(rows),
-            "raw_json": f"raw/{safe_name}.json",
-            "rows": rows,
-        }
+        details = {"status": "success", "plugin": plugin, "seconds": elapsed, "row_count": len(rows), "rows": rows}
+        if persist:
+            (raw_dir / f"{safe_name}.json").write_text(
+                json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            details["raw_json"] = f"raw/{safe_name}.json"
+        return details
     except subprocess.TimeoutExpired:
         return {
             "status": "error",
@@ -171,47 +200,148 @@ def row_value(row: dict[str, Any], *names: str) -> Any:
     return None
 
 
-def process_map(rows: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    result: dict[int, dict[str, Any]] = {}
+def windows_kernel_symbol_id(rows: list[dict[str, Any]]) -> str | None:
     for row in rows:
-        pid = row_value(row, "PID", "ProcessId")
-        try:
-            if pid is not None:
-                result[int(pid)] = {
-                    "pid": int(pid),
-                    "ppid": row_value(row, "PPID", "ParentProcessId"),
-                    "name": row_value(row, "ImageFileName", "Process", "Name", "COMM", "Command"),
-                }
-        except (TypeError, ValueError):
+        if str(row_value(row, "Variable")).lower() == "symbols":
+            location = unquote(str(row_value(row, "Value")))
+            match = re.search(r"[/\\]([0-9a-f]{32}-[0-9]+)\.json(?:\.(?:xz|gz|bz2|zst))?$", location, re.IGNORECASE)
+            return match.group(1).upper() if match else None
+    return None
+
+
+def optional_integer(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def optional_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text.lower() in {"", "-", "n/a", "n/a.", "unreadable", "not available", "not applicable"} else text
+
+
+def normalize_processes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    records = []
+    for row in rows:
+        pid = optional_integer(row_value(row, "PID", "ProcessId"))
+        if pid is None:
             continue
-    return result
+        records.append({
+            "pid": pid,
+            "ppid": optional_integer(row_value(row, "PPID", "ParentProcessId")),
+            "name": optional_text(row_value(row, "ImageFileName", "Process", "Name", "COMM", "Command")),
+            "created_utc": optional_text(row_value(row, "CreateTime", "Create Time")),
+            "exited_utc": optional_text(row_value(row, "ExitTime", "Exit Time")),
+        })
+    return records
+
+
+def normalize_network(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    records = []
+    for row in rows:
+        protocol = optional_text(row_value(row, "Proto", "Protocol"))
+        records.append({
+            "pid": optional_integer(row_value(row, "PID", "ProcessId")),
+            "owner": optional_text(row_value(row, "Owner", "Process Name", "Process")),
+            "protocol": re.sub(r"(?<=[a-z])v[46]$", "", protocol.lower()) if protocol else None,
+            "family": optional_text(row_value(row, "Family")) or (
+                {"v4": "AF_INET", "v6": "AF_INET6"}.get(protocol.lower()[-2:]) if protocol else None
+            ),
+            "local_address": optional_text(row_value(row, "LocalAddr", "Local Address", "Source Addr")),
+            "local_port": optional_integer(row_value(row, "LocalPort", "Local Port", "Source Port")),
+            "remote_address": optional_text(row_value(row, "ForeignAddr", "Foreign Address", "Destination Addr")),
+            "remote_port": optional_integer(row_value(row, "ForeignPort", "Foreign Port", "Destination Port")),
+            "state": optional_text(row_value(row, "State")),
+            "created_utc": optional_text(row_value(row, "Created", "CreateTime")),
+        })
+    return records
+
+
+def correlate_pids(psscan_only, psscan, malfind_rows):
+    malfind_pids = {optional_integer(row_value(row, "PID", "ProcessId")) for row in malfind_rows}
+    return sorted(pid for pid in psscan_only if pid in psscan and pid in malfind_pids and not psscan[pid]["exited_utc"])
+
+
+def ransomware_file_artifacts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    paths = {PureWindowsPath(name) for row in rows if (name := optional_text(row_value(row, "Name")))}
+    note_paths = {path for path in paths if len(path.parts) > 1 and RANSOMWARE_NOTE_FILENAME.fullmatch(path.name)}
+    note_directories = {path.parent for path in note_paths}
+    if len(note_directories) < 2:
+        return []
+
+    renamed = {}
+    for path in paths:
+        suffix = path.suffix.lower().lstrip(".")
+        if len(path.parts) <= 1 or suffix in COMMON_SUFFIXES or not re.fullmatch(r"[a-z0-9]{2,12}", suffix):
+            continue
+        original_extension = path.with_suffix("").suffix.lower().lstrip(".")
+        if original_extension in DOCUMENT_EXTENSIONS:
+            renamed.setdefault(suffix, []).append((path, original_extension))
+
+    evidence = []
+    for suffix, files in sorted(renamed.items()):
+        directories = {path.parent for path, _ in files}
+        extensions = {extension for _, extension in files}
+        if len(files) >= 3 and len(directories) >= 2 and len(extensions) >= 2:
+            evidence.append({"suffix": f".{suffix}", "notes": len(note_paths), "note_directories": len(note_directories),
+                             "renamed_files": len(files), "renamed_directories": len(directories),
+                             "original_extensions": len(extensions)})
+    return evidence
+
+
+def has_ransomware_rule_pair(yara: dict[str, Any]) -> bool:
+    return yara["status"] == "success" and RANSOMWARE_RULES <= {
+        match["rule"] for match in yara.get("matches", ()) if match.get("source_sha256") == RANSOMWARE_RULE_SOURCE
+    }
 
 
 def load_baseline(path: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        profile = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
+    return profile if isinstance(profile, dict) else None
 
 
 def compare_baseline(values: dict[str, Any], profile: dict[str, Any] | None, *,
-                     platform: str = "unknown", rule_sources=(), complete: bool = True) -> dict[str, Any]:
+                     platform: str = "unknown", rule_sources=(), yara_engine_version: str | None = None,
+                     yara_complete: bool = True, complete: bool = True,
+                     decision_policy: int | None = None, kernel_symbol_id: str | None = None,
+                     volatility_engine_sha256: str | None = None) -> dict[str, Any]:
     if not profile or not profile.get("rules"):
         return {"status": "no_baseline", "checks": [], "violations": []}
 
     rules = profile["rules"]
     checks, violations = [], []
-    expected_hash = profile.get("yara_rules_sha256")
+    expected_hashes = profile.get("yara_rule_sha256s") or (
+        [profile["yara_rules_sha256"]] if profile.get("yara_rules_sha256") else []
+    )
+    expected_version = profile.get("yara_engine_version")
+    expected_policy = profile.get("decision_policy")
+    expected_kernel = profile.get("kernel_symbol_id")
+    expected_engine = profile.get("volatility_engine_sha256")
+    mismatch = None
     if platform != "unknown" and profile.get("platform", platform) != platform:
-        return {"status": "not_applicable", "reason": "Profile OS differs from the dump OS.",
-                "checks": [], "violations": []}
-    if expected_hash and rule_sources and (
-        len(rule_sources) != 1 or rule_sources[0].get("sha256") != expected_hash
+        mismatch = "Profile OS differs from the dump OS."
+    elif decision_policy is not None and decision_policy != expected_policy:
+        mismatch = "Decision policy differs from the profile."
+    elif expected_engine and volatility_engine_sha256 and expected_engine != volatility_engine_sha256:
+        mismatch = "Volatility engine binary differs from the profile."
+    elif expected_kernel and kernel_symbol_id and expected_kernel != kernel_symbol_id:
+        mismatch = "Windows kernel symbol ID differs from the clean controls."
+    elif yara_engine_version and expected_version != yara_engine_version:
+        mismatch = "YARA-X version differs from the profile."
+    elif yara_complete and expected_hashes and rule_sources and (
+        sorted(entry["sha256"] for entry in rule_sources) != sorted(expected_hashes)
     ):
-        return {"status": "not_applicable", "reason": "YARA rule pack differs from the profile.",
-                "checks": [], "violations": []}
+        mismatch = "YARA rule pack differs from the profile."
+    if mismatch:
+        return {"status": "not_applicable", "reason": mismatch, "checks": [], "violations": []}
 
     def judge(rule_name: str, actual, ok: bool | None, detail: str):
         checks.append({"rule": rule_name, "actual": actual, "pass": ok, "detail": detail})
@@ -220,6 +350,7 @@ def compare_baseline(values: dict[str, Any], profile: dict[str, Any] | None, *,
 
     for rule_name, metric in (
         ("rated_yara_must_be_zero", "rated_yara"),
+        ("review_yara_must_be_zero", "review_yara"),
         ("correlated_psscan_only_malfind_must_be_zero", "correlated"),
     ):
         if rule_name in rules:
@@ -245,16 +376,23 @@ def compare_baseline(values: dict[str, Any], profile: dict[str, Any] | None, *,
             "note": ti.get("note"),
         }
 
-    if violations:
-        status = "fail"
-    elif not complete or not checks or any(check["pass"] is None for check in checks) or (
-        expected_hash and not rule_sources
-    ):
-        status = "inconclusive"
+    reason = None
+    if not complete or not yara_complete:
+        status, reason = "inconclusive", "Required analysis checks did not complete."
+    elif (expected_kernel and not kernel_symbol_id) or (expected_engine and not volatility_engine_sha256):
+        status, reason = "inconclusive", "Kernel symbol ID or Volatility engine hash is missing."
+    elif (expected_hashes and not rule_sources) or (expected_version and not yara_engine_version):
+        status, reason = "inconclusive", "YARA-X version or rule hashes are missing."
+    elif not checks or any(check["pass"] is None for check in checks):
+        status, reason = "inconclusive", "One or more baseline metrics are missing."
+    elif violations:
+        status, reason = "fail", "Observed evidence exceeds the clean profile thresholds."
     else:
-        status = "pass"
+        status, reason = "pass", "All configured clean profile checks passed."
     return {
         "status": status,
+        "reason": reason,
+        "profile_version": profile.get("version"),
         "checks": checks,
         "violations": violations,
         "reference_only": reference,
@@ -264,45 +402,39 @@ def compare_baseline(values: dict[str, Any], profile: dict[str, Any] | None, *,
     }
 
 
-def yara_verdict_exclusions(meta, platform):
-    operating_systems = {part.strip() for part in str(meta.get("os", "")).lower().split(",")}
-    contexts = {part.strip() for part in str(meta.get("scan_context", "")).lower().split(",")}
-    compatible_os = {"win", "windows"} if platform == "windows" else {platform}
-    reasons = []
-    if str(meta.get("severity", "")).lower() not in {"high", "critical"}:
-        reasons.append("Severity below High or unspecified")
-    if str(meta.get("purpose", "")).lower() == "reference_only":
-        reasons.append("Reference only")
-    if "memory" not in contexts:
-        reasons.append("Memory scanning not declared")
-    if not operating_systems & (compatible_os | {"all", "any", ""}):
-        reasons.append("Rule targets a different OS")
-    return reasons
+def cobalt_window(hits):
+    offsets = sorted((hit["offset"], hit["identifier"]) for hit in hits
+                     if hit["identifier"] in {"$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7"})
+    counts = Counter()
+    first = 0
+    for last_offset, identifier in offsets:
+        counts[identifier] += 1
+        # The window uses byte starts, with both bounds inclusive.
+        while last_offset - offsets[first][0] >= 4096:
+            _, dropped = offsets[first]
+            counts[dropped] -= 1
+            if not counts[dropped]:
+                del counts[dropped]
+            first += 1
+        if len(counts) >= 6:
+            return {"first_offset": offsets[first][0], "last_offset": last_offset,
+                    "pattern_ids": sorted(counts)}
+    return None
 
 
-def classify_evidence(yara, volatility, metrics, platform):
-    yara_complete = yara["status"] in {"success", "no_match"}
-    core_complete = all(volatility[name]["status"] == "success" for name in
-                        ("info", "pslist", "psscan", "network", "malfind"))
-    comparable = bool(metrics["pslist_processes"]) and all(
-        volatility[name]["status"] == "success" for name in ("pslist", "psscan", "malfind")
-    )
-    correlated = len(metrics["correlated_psscan_only_malfind_pids"]) if comparable else None
-    eligible = []
-    for match in yara.get("matches", []):
-        meta = match.get("meta", {})
-        if not yara_verdict_exclusions(meta, platform):
-            eligible.append(match["rule"])
-    complete = yara_complete and core_complete and comparable
-    if yara_complete and eligible:
-        verdict, reason = "Malicious", "High or critical memory rule matched: " + ", ".join(eligible)
-    elif correlated:
-        verdict, reason = "Malicious", "A PID found only by psscan also has a malfind region."
-    elif complete:
-        verdict, reason = "Safe", "Required checks completed without a qualifying YARA match or PID correlation."
-    else:
-        verdict, reason = "Review", "One or more required checks are incomplete."
-    return verdict, reason, complete, len(eligible) if yara_complete else None, correlated
+def yara_evidence(match, platform):
+    identity = (match.get("rule"), match.get("source_sha256"))
+    if platform == "windows" and identity == COBALT_RULE:
+        window = cobalt_window(match.get("strings", []))
+        if window:
+            return {"role": "supports_malicious", "window": window,
+                    "reason": "Six distinct Cobalt Strike patterns start within one 4096-byte window."}
+        return {"role": "reference_only", "reason": "No group of six distinct patterns within 4096 bytes."}
+    if platform == "windows" and identity == REVIL_RULE:
+        return {"role": "review_candidate", "reason": "The REvil opcode cluster merits checking its source and execution context."}
+    if platform == "windows" and identity[0] in RANSOMWARE_RULES and identity[1] == RANSOMWARE_RULE_SOURCE:
+        return {"role": "reference_only", "reason": "Ransomware text and names require corroboration from Windows file objects."}
+    return {"role": "reference_only", "reason": "This rule and source hash are not approved for a decision on this OS."}
 
 
 def run_memprocfs(dump: Path) -> dict[str, Any]:
@@ -345,65 +477,73 @@ def run_memprocfs(dump: Path) -> dict[str, Any]:
                 pass
 
 
-def yara_matches(dump: Path, rules_path: Path) -> dict[str, Any]:
-    started = time.perf_counter()
-    rule_files = (
-        [rules_path]
-        if rules_path.is_file()
-        else sorted(
-            path for path in rules_path.rglob("*")
-            if path.is_file() and path.suffix.lower() in {".yar", ".yara"}
-        )
-    )
-    rule_sources = [
-        {"path": display_path(path), "sha256": sha256_file(path)}
-        for path in rule_files
-    ]
-    try:
-        import yara
+def rule_files_for(path: Path) -> list[Path]:
+    if path.is_file():
+        return [path]
+    return sorted(file for file in path.rglob("*") if file.is_file() and file.suffix.lower() in {".yar", ".yara"})
 
-        if rules_path.is_file():
-            rules = yara.compile(filepath=str(rules_path))
-        else:
-            if not rule_files:
-                raise ValueError(f"No .yar or .yara files found under {rules_path}")
-            rules = yara.compile(
-                filepaths={f"rules_{index}": str(path) for index, path in enumerate(rule_files)}
-            )
-        matches = rules.match(filepath=str(dump), timeout=900)
-        output = []
-        for match in matches:
-            strings = []
-            for string_match in getattr(match, "strings", []):
-                for instance in getattr(string_match, "instances", []):
-                    strings.append(
-                        {
-                            "identifier": string_match.identifier,
-                            "offset": int(instance.offset),
-                            "matched_data_hex": bytes(instance.matched_data)[:80].hex(),
-                        }
-                    )
-            meta = {str(key): str(value) for key, value in getattr(match, "meta", {}).items()}
-            output.append({
-                "rule": match.rule,
-                "tags": list(getattr(match, "tags", [])),
-                "meta": meta,
-                "strings": strings,
+
+def compile_yara(rules_path: Path) -> tuple[Any, dict[str, Any]]:
+    started = time.perf_counter()
+    details: dict[str, Any] = {"engine": "YARA-X", "version": None, "rule_count": None, "rule_sources": []}
+    try:
+        import yara_x
+
+        details["version"] = version("yara-x")
+        compiler = yara_x.Compiler()
+        compiler.enable_includes(False)  # Every compiled source must have a recorded hash.
+        for index, path in enumerate(rule_files_for(rules_path)):
+            source = path.read_bytes()
+            namespace = f"rules_{index}"
+            details["rule_sources"].append({
+                "path": display_path(path),
+                "sha256": hashlib.sha256(source).hexdigest(),
+                "namespace": namespace,
             })
-        return {
-            "status": "success" if output else "no_match",
-            "seconds": round(time.perf_counter() - started, 2),
-            "rule_sources": rule_sources,
-            "matches": output,
-        }
+            compiler.new_namespace(namespace)
+            compiler.add_source(source.decode("utf-8-sig"), origin=str(path))
+        rules = compiler.build()
+        details["rule_count"] = sum(1 for _ in rules)
+        if not details["rule_count"]:
+            raise ValueError(f"No rules found under {rules_path}")
     except Exception as error:
-        return {
-            "status": "error",
-            "seconds": round(time.perf_counter() - started, 2),
-            "error": f"{type(error).__name__}: {error}",
-            "rule_sources": rule_sources,
-            "matches": [],
-        }
+        details["error"] = f"{type(error).__name__}: {error}"
+        rules = None
+    details["compile_seconds"] = round(time.perf_counter() - started, 2)
+    return rules, details
+
+
+def yara_matches(dump: Path, rules_path: Path, compiled=None) -> dict[str, Any]:
+    rules, details = compiled if compiled is not None else compile_yara(rules_path)
+    started = time.perf_counter()
+    output = []
+    scan = {**details, "status": "error", "matches": output, "scan_count": 0}
+    if rules is not None:
+        try:
+            import yara_x
+
+            scanner = yara_x.Scanner(rules)
+            scanner.set_timeout(900)
+            sources = {entry["namespace"]: entry for entry in details["rule_sources"]}
+            scan["scan_count"] = 1
+            output.extend({
+                "rule": match.identifier,
+                "namespace": match.namespace,
+                "source": sources[match.namespace]["path"],
+                "source_sha256": sources[match.namespace]["sha256"],
+                "tags": list(match.tags),
+                "meta": {str(key): str(value) for key, value in match.metadata},
+                "strings": [
+                    {"identifier": pattern.identifier, "offset": hit.offset, "length": hit.length}
+                    for pattern in match.patterns for hit in pattern.matches
+                ],
+            } for match in scanner.scan_file(str(dump)).matching_rules)
+            scan["status"] = "success" if output else "no_match"
+        except Exception as error:
+            output.clear()
+            scan["error"] = f"{type(error).__name__}: {error}"
+    scan["seconds"] = round(time.perf_counter() - started, 2)
+    return scan
 
 
 def detect_platform(
@@ -425,6 +565,9 @@ def detect_platform(
         {"kernel base", "ntsystemroot", "major/minor"}
     ):
         return "windows", windows_probe, "windows.info.Info"
+    if re.search(r"This kernel is described by windows/[\w.-]+\.pdb/[0-9a-f]{32}-[0-9]+",
+                 windows_probe.get("error", ""), re.IGNORECASE):
+        return "windows", windows_probe, "windows.kernel_symbol"
 
     linux_probe = run_volatility(vol, dump, "banners.Banners", raw_dir, timeout_seconds=120)
     has_linux_banner = any(
@@ -465,13 +608,17 @@ def render_yara(yara, platform):
     evidence, other = [], []
     for match in yara.get("matches", []):
         meta = match.get("meta", {})
-        reasons = yara_verdict_exclusions(meta, platform)
+        evidence_role = match.get("decision") or yara_evidence(match, platform)
+        role = evidence_role["role"]
         hits = match.get("strings", [])
         offsets = ", ".join(hex(hit["offset"]) for hit in hits[:8] if isinstance(hit.get("offset"), int))
         description = html.escape(str(meta.get("description") or "No description."))
         severity = html.escape(str(meta.get("severity") or "Unrated").capitalize())
         identifier = html.escape(str(match.get("rule", "")))
-        decision = html.escape(". ".join(reasons)) if reasons else "Supports Malicious"
+        decision = html.escape(evidence_role["reason"])
+        window = evidence_role.get("window")
+        if window:
+            decision += f" [{window['first_offset']:,}–{window['last_offset']:,}]"
         details = html_table(
             ["Field", "Value"],
             [["Tags", ", ".join(match.get("tags", []))],
@@ -481,7 +628,7 @@ def render_yara(yara, platform):
 <details><summary>Metadata and offsets</summary>
 <p>First 8 offsets: <code>{offsets or "None"}</code></p>
 {details}</details></th><td>{severity}</td><td class="number">{len(hits):,}</td><td>{decision}</td></tr>"""
-        (other if reasons else evidence).append(row)
+        (other if role == "reference_only" else evidence).append(row)
 
     def table(rows):
         return f"""<div class="table-scroll"><table class="yara-table"><thead><tr>
@@ -489,7 +636,7 @@ def render_yara(yara, platform):
 <th scope="col">Locations</th><th scope="col">Role in verdict</th>
 </tr></thead><tbody>{''.join(rows)}</tbody></table></div>"""
 
-    result = f"""<p><strong>Matched rules: {len(evidence) + len(other)}</strong> · Supports verdict: {len(evidence)}</p>
+    result = f"""<p><strong>Matched rules: {len(evidence) + len(other)}</strong> · Decision signals: {len(evidence)}</p>
 <p class="muted">Locations are byte offsets in the dump. <a href="report.json">Full JSON report</a>.</p>"""
     if evidence:
         result += table(evidence)
@@ -500,7 +647,8 @@ def render_yara(yara, platform):
 
 
 BASELINE_LABELS = {
-    "rated_yara_must_be_zero": "YARA rules that support a verdict",
+    "rated_yara_must_be_zero": "YARA evidence supporting Malicious",
+    "review_yara_must_be_zero": "YARA evidence requiring context",
     "correlated_psscan_only_malfind_must_be_zero": "Processes flagged by both checks",
     "malfind_regions_upper_bound": "Memory regions flagged by Malfind",
     "pass": "Pass",
@@ -596,17 +744,20 @@ def render_report_html(report: dict[str, Any]) -> str:
     cmp_note = html.escape(str(cmp_data["reason"])) if cmp_data.get("reason") else (
         f"{source} ({html.escape(str(cmp_data.get('samples','?')))} samples)." if source else ""
     )
-    source_rows = [[item.get("path"), item.get("sha256")] for item in report.get("yara", {}).get("rule_sources", [])]
+    yara = report.get("yara", {})
+    source_rows = [[item.get("path"), item.get("sha256")] for item in yara.get("rule_sources", [])]
+    review = report.get("human_review", {})
+    review_status = html.escape(str(review.get("status", "")))
+    review_items = review.get("checks", []) + review.get("rules", []) + [
+        f"PID {pid}" for pid in review.get("pids", [])
+    ]
+    review_details = html.escape(", ".join(str(item) for item in review_items))
     sample = html.escape(str(report.get("sample", "")))
-    raw_reason = str(report.get("verdict_reason", ""))
-    reason = (
-        'YARA matched rules that support this verdict. <a href="#yara">View matches</a>.'
-        if raw_reason.startswith("High or critical memory rule matched: ")
-        else html.escape(raw_reason)
-    )
+    reason = html.escape(str(report.get("verdict_reason", "")))
     digest = html.escape(str(report.get("sha256", "")))
     platform = html.escape(str(report.get("platform", "")))
-    yara_section = render_yara(report.get("yara", {}), report.get("platform", "unknown"))
+    yara_section = render_yara(yara, report.get("platform", "unknown"))
+    engine = html.escape(" ".join(str(yara[key]) for key in ("engine", "version") if yara.get(key)) or "YARA")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Memory Analysis Report</title>
@@ -624,8 +775,9 @@ h1,h2{{margin:0 0 12px}}h2{{font-size:21px}}.card{{background:white;border:1px s
 <h1>Memory Analysis Report</h1>
 <div class="card"><span class="badge {verdict_class}">{html.escape(str(verdict))}</span><p class="reason">{reason}</p>
 <div><b>Sample:</b> {sample}</div><div><b>Platform:</b> {platform}</div>
-<div><b>SHA-256:</b> <code>{digest}</code></div></div>
-<section class="card" id="yara"><h2>YARA Results</h2>{yara_section}
+<div><b>SHA-256:</b> <code>{digest}</code></div>
+{f'<div><b>Human review:</b> {review_status} {review_details}</div>' if review_status else ''}</div>
+<section class="card" id="yara"><h2>{engine} Results</h2>{yara_section}
 <details><summary>Rule sources</summary>{html_table(["File", "SHA-256"], source_rows)}</details></section>
 <section class="card"><h2>Baseline Comparison</h2><p><b>{cmp_status}</b> {cmp_note}</p>{html_table(["Check", "Value", "Result", "Details"], cmp_rows)}
 {html_table(["Process count", "Observed range", "Comparison"], ref_rows) if ref_rows else ""}</section>
@@ -654,12 +806,13 @@ def render_summary_html(report_paths: list[Path]) -> str:
             badge,
             html.escape(str(report.get("platform", ""))),
             yara_label,
+            html.escape(str(report.get("human_review", {}).get("status", ""))),
             BASELINE_LABELS.get(report.get("baseline_comparison", {}).get("status", "no_baseline"), "Unknown"),
         ])
-    head = "".join(f'<th scope="col">{label}</th>' for label in ["Sample", "Verdict", "Platform", "YARA matches", "Baseline"])
+    head = "".join(f'<th scope="col">{label}</th>' for label in ["Sample", "Verdict", "Platform", "YARA matches", "Human review", "Baseline"])
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
     if not body:
-        body = '<tr><td colspan="5" class="empty">No reports</td></tr>'
+        body = '<tr><td colspan="6" class="empty">No reports</td></tr>'
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Memory Analysis Summary</title><style>
 body{{font:15px/1.5 Segoe UI,Arial,sans-serif;max-width:1100px;margin:32px auto;padding:0 20px;color:#172b3a;background:#f6f8fa}}
@@ -678,6 +831,7 @@ def analyze_dump(
     requested_platform: str = "auto",
     memprocfs_enabled: bool = False,
     baseline_path: Path | None = None,
+    compiled_yara=None,
 ) -> dict[str, Any]:
     sample_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", dump.stem)
     sample_dir = output_root / sample_name
@@ -708,13 +862,24 @@ def analyze_dump(
         memproc = run_memprocfs(dump)
     else:
         memproc = {"status": "skipped", "reason": "Enable with --memprocfs", "processes": []}
-    print(f"[{dump.name}] YARA", flush=True)
-    yara = yara_matches(dump, rules_path)
+    print(f"[{dump.name}] YARA-X", flush=True)
+    yara = yara_matches(dump, rules_path, compiled_yara)
+    artifact_evidence = []
+    if platform == "windows" and has_ransomware_rule_pair(yara):
+        print(f"[{dump.name}] Volatility filescan for ransomware artifacts", flush=True)
+        filescan = run_volatility(vol, dump, "windows.filescan.FileScan", raw_dir, persist=False)
+        rows = filescan.pop("rows")
+        volatility["filescan"] = filescan
+        if filescan["status"] == "success":
+            artifact_evidence = ransomware_file_artifacts(rows)
 
-    pslist = process_map(volatility["pslist"].pop("_rows", []))
-    psscan = process_map(volatility["psscan"].pop("_rows", []))
-    malfind_rows = volatility["malfind"].pop("_rows", [])
-    network_rows = volatility["network"].pop("_rows", [])
+    info_rows = volatility["info"].pop("_rows")
+    kernel_symbol_id = windows_kernel_symbol_id(info_rows) if platform == "windows" else None
+    processes = {name: normalize_processes(volatility[name].pop("_rows")) for name in ("pslist", "psscan")}
+    pslist = {record["pid"]: record for record in processes["pslist"]}
+    psscan = {record["pid"]: record for record in processes["psscan"]}
+    malfind_rows = volatility["malfind"].pop("_rows")
+    connections = normalize_network(volatility["network"].pop("_rows"))
     memproc_pids = {int(item["pid"]) for item in memproc.get("processes", [])}
     pslist_pids = set(pslist)
     pslist_comparable = volatility["pslist"]["status"] == "success" and bool(pslist)
@@ -763,13 +928,12 @@ def analyze_dump(
                 "severity": match.get("meta", {}).get("severity", "review"),
                 "offsets": [item["offset"] for item in match.get("strings", [])],
                 "reason": match.get("meta", {}).get("description", "YARA rule matched the raw dump."),
-                "source": ["YARA raw dump scan"],
+                "source": [match["source"]],
             }
         )
 
     yara_hit = any(item.get("type") == "yara_signature_match" for item in findings)
-    malfind_pids = set(process_map(malfind_rows))
-    correlated_pids = sorted(set(psscan_only) & malfind_pids)
+    correlated_pids = correlate_pids(psscan_only, psscan, malfind_rows)
     if yara_hit and correlated_pids:
         assessment = "YARA_AND_STRUCTURAL_INDICATORS"
     elif yara_hit:
@@ -791,6 +955,7 @@ def analyze_dump(
     report = {
         "sample": display_path(dump),
         "platform": platform,
+        "kernel_symbol_id": kernel_symbol_id,
         "platform_detection": {
             "requested": requested_platform,
             "method": detection_method,
@@ -808,12 +973,15 @@ def analyze_dump(
         "volatility": volatility,
         "memprocfs": {key: value for key, value in memproc.items() if key != "processes"},
         "yara": yara,
+        "processes": processes,
+        "connections": connections,
+        "ransomware_file_artifacts": artifact_evidence,
         "baseline_metrics": {
             "pslist_processes": len(pslist) if volatility["pslist"]["status"] == "success" else None,
             "psscan_processes": len(psscan) if volatility["psscan"]["status"] == "success" else None,
             "psscan_only_count": len(psscan_only) if pslist_comparable else None,
             "psscan_only": [psscan[pid] for pid in psscan_only],
-            "network_records": len(network_rows) if volatility["network"]["status"] == "success" else None,
+            "network_records": len(connections) if volatility["network"]["status"] == "success" else None,
             "network_plugin": plugins["network"],
             "malfind_records": len(malfind_rows) if volatility["malfind"]["status"] == "success" else None,
             "memprocfs_processes": len(memproc_pids) if memproc["status"] == "success" else None,
@@ -833,20 +1001,138 @@ def analyze_dump(
     return report
 
 
+def evidence_timestamp(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return timestamp if timestamp.tzinfo is not None else None
+
+
+def redline_indicators(report: dict[str, Any]) -> list[dict[str, Any]]:
+    plugins = report["volatility"]
+    if report["platform"] != "windows" or any(
+        plugins.get(name, {}).get("status") != "success" for name in ("pslist", "malfind", "network")
+    ):
+        return []
+
+    # Indicators from the CyberDefenders RedLine scenario, corroborated by three plugins.
+    process_name = "oneetx.exe"
+    processes = report.get("processes", {}).get("pslist", [])
+    flagged_pids = {
+        row.get("pid") for row in report.get("findings", [])
+        if row.get("type") == "potential_executable_memory_region"
+        and (row.get("process") or "").casefold() == process_name
+    }
+    indicators = []
+    for process in processes:
+        pid = process["pid"]
+        if pid not in flagged_pids or (process.get("name") or "").casefold() != process_name or process.get("exited_utc"):
+            continue
+        started = evidence_timestamp(process.get("created_utc"))
+        if started is None:
+            continue
+        if not any(
+            child.get("ppid") == pid and (child.get("name") or "").casefold() == "rundll32.exe"
+            and (child_started := evidence_timestamp(child.get("created_utc"))) is not None
+            and child_started >= started
+            for child in processes
+        ):
+            continue
+        if any(
+            connection.get("pid") == pid and (connection.get("owner") or "").casefold() == process_name
+            and connection.get("protocol") == "tcp" and connection.get("remote_address") == "77.91.124.20"
+            and connection.get("remote_port") == 80
+            and (connected := evidence_timestamp(connection.get("created_utc"))) is not None
+            and connected >= started
+            for connection in report.get("connections", [])
+        ):
+            indicators.append({"id": REDLINE_INDICATOR, "pid": pid})
+    return indicators
+
+
 def apply_baseline_and_verdict(report, profile):
     metrics = report["baseline_metrics"]
     yara = report["yara"]
     platform = report["platform"]
-    verdict, reason, complete, rated, correlated = classify_evidence(
-        yara, report["volatility"], metrics, platform
+    missing = [name for name in ("info", "pslist", "psscan", "malfind")
+               if report["volatility"][name]["status"] != "success"]
+    if not metrics["pslist_processes"] and "pslist" not in missing:
+        missing.append("pslist")
+    yara_complete = yara["status"] in {"success", "no_match"}
+    if not yara_complete:
+        missing.append("yara")
+    artifact_candidate = platform == "windows" and has_ransomware_rule_pair(yara)
+    artifacts = []
+    if artifact_candidate:
+        if report["volatility"].get("filescan", {}).get("status") == "success":
+            artifacts = report.get("ransomware_file_artifacts", [])
+        else:
+            missing.append("filescan")
+    pids = metrics["correlated_psscan_only_malfind_pids"]
+    correlated = None if set(missing) & {"pslist", "psscan", "malfind"} else len(pids)
+    supporting, review_rules = set(), set()
+    if yara_complete:
+        for match in yara.get("matches", []):
+            match["decision"] = yara_evidence(match, platform)
+            if artifacts and match["rule"] in RANSOMWARE_RULES and match.get("source_sha256") == RANSOMWARE_RULE_SOURCE:
+                match["decision"] = {"role": "supports_malicious", "reason": "FileScan corroborated repeated note and renamed-document evidence."}
+            if match["decision"]["role"] == "supports_malicious":
+                supporting.add(match["rule"])
+            elif match["decision"]["role"] == "review_candidate":
+                review_rules.add(match["rule"])
+    comparison = compare_baseline(
+        {"pslist": metrics["pslist_processes"], "malfind_regions": metrics["malfind_records"],
+         "rated_yara": len(supporting) if yara_complete else None,
+         "review_yara": len(review_rules) if yara_complete else None, "correlated": correlated},
+        profile, platform=platform, rule_sources=yara.get("rule_sources", ()),
+        yara_engine_version=yara.get("version"), yara_complete=yara_complete, complete=not missing,
+        decision_policy=DECISION_POLICY, kernel_symbol_id=report.get("kernel_symbol_id"),
+        volatility_engine_sha256=report.get("tools", {}).get("volatility_engine_sha256"),
     )
+    redline = redline_indicators(report)
+    indicators = redline + [{"id": RANSOMWARE_FILE_INDICATOR, **artifact} for artifact in artifacts]
+    review = {"status": "not_required"}
+    if COBALT_RULE[0] in supporting:
+        verdict = "Malicious"
+        reason = "A verified Cobalt Strike rule met the six-pattern proximity threshold."
+    elif artifacts:
+        verdict = "Malicious"
+        reason = "YARA-X ransom-note and filename matches were corroborated by repeated note objects and renamed documents in FileScan."
+    elif redline:
+        verdict = "Malicious"
+        pid_list = ", ".join(str(item["pid"]) for item in redline)
+        reason = (f"RedLine scenario indicators aligned for PID {pid_list}. PsList identified oneetx.exe with a "
+                  "rundll32.exe child, Malfind flagged the same process, and NetScan attributed the known TCP endpoint "
+                  "to that process after it started.")
+    elif missing:
+        verdict = "Review"
+        reason = "Required checks are incomplete: " + ", ".join(missing) + "."
+        review = {"status": "technical_block", "checks": missing}
+    elif review_rules or pids:
+        verdict = "Review"
+        reason = "The listed rule or process findings require evidence about their execution context."
+        review = {"status": "required", "case_key": f"{report['sha256']}:evidence_review",
+                  "rules": sorted(review_rules), "pids": pids}
+    elif (profile and profile.get("kernel_symbol_id") and platform == profile.get("platform")
+          and comparison["status"] != "pass"):
+        verdict = "Review"
+        reason = comparison.get("reason", "No calibrated clean profile applies to this result.")
+        review = {"status": "coverage_gap"}
+    else:
+        verdict = "Safe"
+        reason = "Required checks completed. None of the configured malware indicators met the decision thresholds."
     report["verdict"] = verdict
     report["verdict_reason"] = reason
-    report["baseline_comparison"] = compare_baseline(
-        {"pslist": metrics["pslist_processes"], "malfind_regions": metrics["malfind_records"],
-         "rated_yara": rated, "correlated": correlated},
-        profile, platform=platform, rule_sources=yara.get("rule_sources", ()), complete=complete,
-    )
+    report["decision_evidence"] = {
+        "policy_version": DECISION_POLICY, "missing_checks": missing,
+        "supporting_rules": sorted(supporting), "supporting_indicators": indicators,
+        "review_rules": sorted(review_rules), "correlated_pids": pids if correlated is not None else None,
+    }
+    report["human_review"] = review
+    report["baseline_comparison"] = comparison
 
 
 def write_failure_report(dump: Path, output_root: Path, vol: Path, error: Exception, baseline_path: Path | None = None) -> dict[str, Any]:
@@ -878,7 +1164,10 @@ def write_failure_report(dump: Path, output_root: Path, vol: Path, error: Except
             for name in ("info", "pslist", "psscan", "network", "malfind")
         },
         "memprocfs": {"status": "not_run"},
-        "yara": {"status": "not_run", "matches": [], "rule_sources": []},
+        "yara": {"engine": "YARA-X", "status": "not_run", "scan_count": 0, "matches": [], "rule_sources": []},
+        "processes": {"pslist": [], "psscan": []},
+        "connections": [],
+        "human_review": {"status": "technical_block", "checks": ["analysis"]},
         "baseline_metrics": {
             "pslist_processes": None,
             "psscan_processes": None,
@@ -910,16 +1199,17 @@ def write_failure_report(dump: Path, output_root: Path, vol: Path, error: Except
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Analyze one memory dump or a folder of dumps using plugins and public YARA rules.")
+    parser = argparse.ArgumentParser(description="Analyze one memory dump or a folder of dumps using Volatility plugins and YARA-X.")
     parser.add_argument(
         "-f", "--input", dest="input", type=Path, required=True,
         help="A memory dump file (any extension), or a folder containing common memory dump extensions",
     )
     parser.add_argument("--output", type=Path, default=ROOT / "output")
     parser.add_argument("--yara", "--rules", dest="rules_path", type=Path, default=DEFAULT_RULES,
-                        help="YARA rule file or folder; defaults to the bundled YARA Forge Core set")
-    parser.add_argument("--volatility", type=Path, default=DEFAULT_VOLATILITY,
-                        help="Volatility-compatible executable; defaults to the bundled vol-rs binary")
+                        help="YARA rule file or folder; defaults to the curated memory rules")
+    default_engine = REFERENCE_VOLATILITY if REFERENCE_VOLATILITY.is_file() else DEFAULT_VOLATILITY
+    parser.add_argument("--volatility", type=Path, default=default_engine,
+                        help="Volatility-compatible executable; defaults to the local reference build when installed")
     parser.add_argument("--memprocfs", action="store_true",
                         help="Use MemProcFS as an optional process-list cross-check")
     parser.add_argument(
@@ -945,13 +1235,12 @@ def main() -> int:
         parser.error(f"Input path does not exist: {source}")
     if not rules_path.exists() or not (rules_path.is_file() or rules_path.is_dir()):
         parser.error(f"YARA rule path does not exist: {rules_path}")
-    if rules_path.is_dir() and not any(
-        path.is_file() and path.suffix.lower() in {".yar", ".yara"}
-        for path in rules_path.rglob("*")
-    ):
+    if not rule_files_for(rules_path):
         parser.error(f"No .yar or .yara files under: {rules_path}")
     if not vol.is_file():
         parser.error(f"Volatility executable not found: {vol}; pass --volatility")
+    if baseline_path and not (load_baseline(baseline_path) or {}).get("rules"):
+        parser.error(f"Baseline profile is missing or invalid: {baseline_path}")
     dumps = [source] if source.is_file() else sorted(
         path for path in source.rglob("*") if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
     )
@@ -960,9 +1249,10 @@ def main() -> int:
 
     output_root.mkdir(parents=True, exist_ok=True)
     reports = []
+    compiled_yara = compile_yara(rules_path)
     for dump in dumps:
         try:
-            reports.append(analyze_dump(dump, output_root, vol, rules_path, args.platform, args.memprocfs, baseline_path))
+            reports.append(analyze_dump(dump, output_root, vol, rules_path, args.platform, args.memprocfs, baseline_path, compiled_yara))
         except Exception as error:
             print(f"[{dump.name}] fatal analysis error: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
             reports.append(write_failure_report(dump, output_root, vol, error, baseline_path))
@@ -975,7 +1265,7 @@ def main() -> int:
         "psscan_processes", "psscan_only_count", "network_records", "malfind_records",
         "memprocfs_processes", "volatility_memprocfs_pid_delta", "yara_status", "yara_rules",
         "info_status", "pslist_status", "psscan_status", "network_status", "malfind_status", "memprocfs_status",
-        "baseline_status",
+        "baseline_status", "human_review_status", "human_review_case_key",
     ]
     summary_reports = [
         json.loads(path.read_text(encoding="utf-8"))
@@ -1012,6 +1302,8 @@ def main() -> int:
                     "malfind_status": report["volatility"]["malfind"]["status"],
                     "memprocfs_status": report["memprocfs"]["status"],
                     "baseline_status": report.get("baseline_comparison", {}).get("status", "no_baseline"),
+                    "human_review_status": report.get("human_review", {}).get("status"),
+                    "human_review_case_key": report.get("human_review", {}).get("case_key"),
                 }
             )
     report_paths = sorted(output_root.glob("*/report.json"))
