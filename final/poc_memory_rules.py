@@ -5,14 +5,17 @@ import argparse
 import csv
 import hashlib
 import html
+import io
 import ipaddress
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path, PureWindowsPath
@@ -531,6 +534,8 @@ def yara_matches(dump: Path, rules_path: Path, compiled=None) -> dict[str, Any]:
         try:
             import yara_x
 
+            if isinstance(rules, bytes):
+                rules = yara_x.Rules.deserialize_from(io.BytesIO(rules))
             scanner = yara_x.Scanner(rules)
             scanner.set_timeout(900)
             sources = {entry["namespace"]: entry for entry in details["rule_sources"]}
@@ -859,23 +864,33 @@ def analyze_dump(
     print(f"[{dump.name}] hashing {dump.stat().st_size:,} bytes", flush=True)
     digest = sha256_file(dump)
 
-    volatility: dict[str, Any] = {}
-    for name, plugin in plugins.items():
-        print(f"[{dump.name}] Volatility {name}", flush=True)
-        result = (
-            info_probe if name == "info" and info_probe is not None
-            else run_volatility(vol, dump, plugin, raw_dir)
-        )
-        volatility[name] = {key: value for key, value in result.items() if key != "rows"}
-        volatility[name]["_rows"] = result.get("rows", [])
+    scan_rules = compiled_yara
+    if compiled_yara is not None and compiled_yara[0] is not None:
+        rules, details = compiled_yara
+        with io.BytesIO() as buffer:
+            rules.serialize_into(buffer)
+            scan_rules = (buffer.getvalue(), details)
 
-    if memprocfs_enabled:
-        print(f"[{dump.name}] MemProcFS", flush=True)
-        memproc = run_memprocfs(dump)
-    else:
-        memproc = {"status": "skipped", "reason": "Enable with --memprocfs", "processes": []}
-    print(f"[{dump.name}] YARA-X", flush=True)
-    yara = yara_matches(dump, rules_path, compiled_yara)
+    volatility: dict[str, Any] = {}
+    # YARA-X 1.25.0 holds the Python GIL during scan_file.
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as executor:
+        print(f"[{dump.name}] YARA-X", flush=True)
+        yara_future = executor.submit(yara_matches, dump, rules_path, scan_rules)
+        for name, plugin in plugins.items():
+            print(f"[{dump.name}] Volatility {name}", flush=True)
+            result = (
+                info_probe if name == "info" and info_probe is not None
+                else run_volatility(vol, dump, plugin, raw_dir)
+            )
+            volatility[name] = {key: value for key, value in result.items() if key != "rows"}
+            volatility[name]["_rows"] = result.get("rows", [])
+
+        if memprocfs_enabled:
+            print(f"[{dump.name}] MemProcFS", flush=True)
+            memproc = run_memprocfs(dump)
+        else:
+            memproc = {"status": "skipped", "reason": "Enable with --memprocfs", "processes": []}
+        yara = yara_future.result()
     artifact_evidence = []
     if platform == "windows" and has_ransomware_rule_pair(yara):
         print(f"[{dump.name}] Volatility filescan for ransomware artifacts", flush=True)

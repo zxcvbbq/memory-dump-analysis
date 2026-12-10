@@ -6,18 +6,20 @@ Analyze saved memory dumps offline with Volatility-compatible plugins and YARA-X
 
 ```mermaid
 flowchart LR
-    A["Memory image"] --> B["Info, PsList, PsScan, Malfind, NetScan"]
-    A --> C["YARA-X · 28 rules"]
-    C -->|"Ransomware rule pair matches"| D["FileScan"]
-    B --> E["Correlate evidence"]
-    C --> E
+    A["Memory image"] --> P["Parallel analysis"]
+    P --> B["vol-rs · Info, PsList, PsScan, Malfind, NetScan"]
+    P --> C["YARA-X · 28 rules"]
+    B --> J{"Windows and verified ransomware pair matches?"}
+    C --> J
+    J -->|"Yes"| D["FileScan"]
+    J -->|"All other cases"| E["Correlate evidence"]
     D --> E
     F["Windows baseline"] --> E
     E --> G["Safe · Malicious · Review"]
     G --> H["HTML, JSON, CSV reports"]
 ```
 
-PsList and PsScan identify processes and their lifetimes. Malfind and NetScan add memory and network evidence by PID, name, and timestamp. YARA-X scans each image once with the bundled set of **24 public rules and 4 project rules**. FileScan corroborates the ransomware rule pair with file-object counts. The Windows baseline checks the toolchain and evidence against a calibrated profile. [Rule catalog](final/rules/README.md)
+After platform detection and SHA-256 hashing, the pipeline collects vol-rs plugin output while a separate YARA-X process scans the same image. The pipeline compiles the bundled **24 public rules and 4 project rules** once per run and scans each image once. PsList and PsScan identify processes and their lifetimes. Malfind and NetScan add memory and network evidence by PID, name, and timestamp. Once both branches finish, the pipeline runs FileScan on Windows images that match the verified ransomware rule pair. It then correlates the evidence and checks it against the Windows baseline. [Rule catalog](final/rules/README.md)
 
 ## Run on Windows
 

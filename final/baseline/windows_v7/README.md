@@ -10,6 +10,8 @@ The baseline uses six Windows 10 Pro desktop snapshots from one VM. The profile 
 
 The combined pipeline returned four `Malicious` and one `Review/coverage_gap` verdicts on the scenario-positive images. It returned `Safe` for each control. The YARA comparison records each group's rule names, pattern counts, and scan time per image. [Classification results](results.json) · [YARA comparison](results.csv)
 
+A live run collects vol-rs plugin output in parallel with a separate YARA-X process. The saved evaluation uses existing plugin reports and reruns the YARA-X scan for each image.
+
 ## Inspect the saved evaluation
 
 Run from the repository root.

@@ -1,12 +1,57 @@
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from final import poc_memory_rules as poc
+from final.poc_memory_rules import yara_matches
+
+
+def wait_for_test_marker(marker, message):
+    deadline = time.monotonic() + 5
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    if not marker.exists():
+        raise AssertionError(message)
+
+
+def scan_while_plugin_is_running(dump, rules_path, compiled=None):
+    wait_for_test_marker(dump.with_suffix(".plugin-started"), "vol-rs did not start while YARA-X was active")
+    dump.with_suffix(".scanner-pid").write_text(str(os.getpid()), encoding="ascii")
+    return yara_matches(dump, rules_path, compiled)
 
 
 class MemoryPipelineTests(unittest.TestCase):
+    def test_analyze_dump_scans_yara_in_a_separate_process_during_plugin_collection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            dump = folder / "sample.mem"
+            dump.write_bytes(b"fixture_byte_marker")
+            engine = folder / "fixture-engine.exe"
+            engine.write_bytes(b"fixture")
+            rules = folder / "fixture.yar"
+            rules.write_text('rule Fixture { strings: $s = "fixture_byte_marker" condition: $s }', encoding="utf-8")
+            compiled = poc.compile_yara(rules)
+            self.assertIsNotNone(compiled[0], compiled[1].get("error"))
+
+            def run_plugin(vol, image, plugin, raw_dir):
+                if plugin == "windows.info.Info":
+                    image.with_suffix(".plugin-started").touch()
+                    wait_for_test_marker(image.with_suffix(".scanner-pid"), "YARA-X did not start while vol-rs was collecting plugins")
+                rows = [{"PID": 42, "ImageFileName": "fixture.exe"}] if plugin == "windows.pslist.PsList" else []
+                return {"status": "success", "plugin": plugin, "seconds": 0, "row_count": len(rows), "rows": rows}
+
+            with (patch.object(poc, "run_volatility", side_effect=run_plugin),
+                  patch.object(poc, "yara_matches", new=scan_while_plugin_is_running)):
+                report = poc.analyze_dump(dump, folder / "reports", engine, rules, "windows", compiled_yara=compiled)
+
+            self.assertNotEqual(int(dump.with_suffix(".scanner-pid").read_text(encoding="ascii")), os.getpid())
+            self.assertEqual(report["baseline_metrics"]["pslist_processes"], 1)
+            self.assertEqual(report["yara"]["status"], "success", report["yara"].get("error"))
+            self.assertEqual([match["rule"] for match in report["yara"]["matches"]], ["Fixture"])
+
     def test_yara_x_records_rule_origin_and_byte_location(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

@@ -1,6 +1,6 @@
 # YARA-X memory rules
 
-The default `memory/` pack contains 28 rules for raw memory images. `vendor/` contains 24 public rules, and `project/` contains 4 project rules. Both directories preserve the source bytes used by the default pack. The scanner records a SHA-256 digest for each source file.
+The default `memory/` pack contains 28 rules for raw memory images. `vendor/` contains 24 public rules, and `project/` contains 4 project rules. Both directories preserve the source bytes used by the default pack. The scanner records a SHA-256 digest for each source file. The pipeline compiles the pack once per run. For each image, a separate YARA-X process scans the image while vol-rs collects plugin output.
 
 | Rule or evidence | Role |
 |---|---|
