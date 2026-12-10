@@ -5,6 +5,7 @@ import argparse
 import csv
 import hashlib
 import html
+import ipaddress
 import json
 import os
 import re
@@ -23,8 +24,11 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_RULES = ROOT / "rules" / "memory"
 DEFAULT_VOLATILITY = ROOT / "tools" / "vol-rs.exe"
 REFERENCE_VOLATILITY = Path(r"E:\Tools\vol-rs\vol-rs\target\release\vol-rs.exe")
-DEFAULT_BASELINE = ROOT / "baseline" / "windows_v6" / "profile.json"
-DECISION_POLICY = 5
+DEFAULT_BASELINE = ROOT / "baseline" / "windows_v7" / "profile.json"
+DECISION_POLICY = 6
+STRUCTURAL_INDICATOR = "PROCESS_MEMORY_NETWORK"
+SCRIPT_OR_LOADER_PROCESSES = {"cmd.exe", "powershell.exe", "wscript.exe", "cscript.exe",
+                              "mshta.exe", "rundll32.exe", "regsvr32.exe"}
 REDLINE_INDICATOR = "REDLINE_PROCESS_MEMORY_NETWORK"
 RANSOMWARE_FILE_INDICATOR = "RANSOMWARE_NOTE_AND_RENAMED_FILES"
 RANSOMWARE_RULE_SOURCE = "6c90a61728b07324c82b17f7bcdf34884e3ca69d17081e5f3adb57d6c0ef3033"
@@ -352,10 +356,15 @@ def compare_baseline(values: dict[str, Any], profile: dict[str, Any] | None, *,
         ("rated_yara_must_be_zero", "rated_yara"),
         ("review_yara_must_be_zero", "review_yara"),
         ("correlated_psscan_only_malfind_must_be_zero", "correlated"),
+        ("structural_process_must_be_zero", "structural"),
     ):
         if rule_name in rules:
             actual = values.get(metric)
             judge(rule_name, actual, None if actual is None else actual == 0, rules[rule_name]["why"])
+
+    if "network_scan_required" in rules:
+        judge("network_scan_required", values.get("network_complete"), values.get("network_complete"),
+              rules["network_scan_required"]["why"])
 
     mf_rule = rules.get("malfind_regions_upper_bound")
     if mf_rule:
@@ -649,7 +658,9 @@ def render_yara(yara, platform):
 BASELINE_LABELS = {
     "rated_yara_must_be_zero": "YARA evidence supporting Malicious",
     "review_yara_must_be_zero": "YARA evidence requiring context",
-    "correlated_psscan_only_malfind_must_be_zero": "Processes flagged by both checks",
+    "correlated_psscan_only_malfind_must_be_zero": "PsScan-only processes flagged by Malfind",
+    "structural_process_must_be_zero": "Processes with correlated memory and network evidence",
+    "network_scan_required": "NetScan completed",
     "malfind_regions_upper_bound": "Memory regions flagged by Malfind",
     "pass": "Pass",
     "fail": "Fail",
@@ -695,6 +706,7 @@ def render_metrics(metrics: dict[str, Any]) -> str:
     for key, label in (
         ("volatility_memprocfs_delta_pids", "Process IDs found by only one tool"),
         ("correlated_psscan_only_malfind_pids", "Process IDs flagged by both PsScan and Malfind"),
+        ("structural_process_pids", "Process IDs with correlated memory and network evidence"),
     ):
         pids = metrics.get(key)
         if pids:
@@ -1053,12 +1065,69 @@ def redline_indicators(report: dict[str, Any]) -> list[dict[str, Any]]:
     return indicators
 
 
+def public_remote_address(value: str | None) -> bool:
+    if not value:
+        return False
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return address.is_global and not (address.is_multicast or address.is_reserved)
+
+
+def structural_process_pids(report: dict[str, Any]) -> list[int]:
+    processes = report.get("processes", {})
+    listed = processes.get("pslist", [])
+    listed_pids = {row["pid"] for row in listed}
+    identities = {}
+    for row in listed + processes.get("psscan", []):
+        identities.setdefault(row["pid"], set()).add((
+            (row.get("name") or "").casefold(), evidence_timestamp(row.get("created_utc")),
+            bool(row.get("exited_utc")), row.get("ppid"),
+        ))
+    unambiguous = {pid: next(iter(rows)) for pid, rows in identities.items() if len(rows) == 1}
+    children = {}
+    for pid in listed_pids:
+        name, started, _, parent = unambiguous.get(pid, (None, None, None, None))
+        if pid != parent and name in SCRIPT_OR_LOADER_PROCESSES and started is not None:
+            children.setdefault(parent, []).append(started)
+
+    flagged = {
+        (optional_integer(row.get("pid")), (row.get("process") or "").casefold())
+        for row in report.get("findings", []) if row.get("type") == "potential_executable_memory_region"
+    }
+    matched = set()
+    for connection in report.get("connections", []):
+        pid = connection.get("pid")
+        if pid not in unambiguous or pid in matched:
+            continue
+        name, started, exited, _ = unambiguous[pid]
+        if not name or started is None or exited or (pid, name) not in flagged:
+            continue
+        if pid in listed_pids and not any(child_started >= started for child_started in children.get(pid, [])):
+            continue
+        if (connection.get("owner") or "").casefold() != name or connection.get("protocol") != "tcp":
+            continue
+        if (connection.get("state") or "").casefold() != "established" or not 0 < (connection.get("remote_port") or 0) <= 65535:
+            continue
+        connected = evidence_timestamp(connection.get("created_utc"))
+        if connected is not None and connected >= started and public_remote_address(connection.get("remote_address")):
+            matched.add(pid)
+    return sorted(matched)
+
+
 def apply_baseline_and_verdict(report, profile):
     metrics = report["baseline_metrics"]
     yara = report["yara"]
     platform = report["platform"]
-    missing = [name for name in ("info", "pslist", "psscan", "malfind")
-               if report["volatility"][name]["status"] != "success"]
+    use_structural = platform == "windows"
+    required_plugins = ("info", "pslist", "psscan", "malfind", "network") if use_structural else (
+        "info", "pslist", "psscan", "malfind",
+    )
+    plugins = report["volatility"]
+    missing = [name for name in required_plugins if plugins.get(name, {}).get("status") != "success"]
     if not metrics["pslist_processes"] and "pslist" not in missing:
         missing.append("pslist")
     yara_complete = yara["status"] in {"success", "no_match"}
@@ -1073,6 +1142,11 @@ def apply_baseline_and_verdict(report, profile):
             missing.append("filescan")
     pids = metrics["correlated_psscan_only_malfind_pids"]
     correlated = None if set(missing) & {"pslist", "psscan", "malfind"} else len(pids)
+    structural = None
+    if use_structural:
+        if not set(missing) & {"pslist", "psscan", "malfind", "network"}:
+            structural = structural_process_pids(report)
+        metrics["structural_process_pids"] = structural
     supporting, review_rules = set(), set()
     if yara_complete:
         for match in yara.get("matches", []):
@@ -1086,7 +1160,9 @@ def apply_baseline_and_verdict(report, profile):
     comparison = compare_baseline(
         {"pslist": metrics["pslist_processes"], "malfind_regions": metrics["malfind_records"],
          "rated_yara": len(supporting) if yara_complete else None,
-         "review_yara": len(review_rules) if yara_complete else None, "correlated": correlated},
+         "review_yara": len(review_rules) if yara_complete else None, "correlated": correlated,
+         "structural": len(structural) if structural is not None else None,
+         "network_complete": "network" not in missing if use_structural else None},
         profile, platform=platform, rule_sources=yara.get("rule_sources", ()),
         yara_engine_version=yara.get("version"), yara_complete=yara_complete, complete=not missing,
         decision_policy=DECISION_POLICY, kernel_symbol_id=report.get("kernel_symbol_id"),
@@ -1094,6 +1170,7 @@ def apply_baseline_and_verdict(report, profile):
     )
     redline = redline_indicators(report)
     indicators = redline + [{"id": RANSOMWARE_FILE_INDICATOR, **artifact} for artifact in artifacts]
+    indicators.extend({"id": STRUCTURAL_INDICATOR, "pid": pid} for pid in structural or [])
     review = {"status": "not_required"}
     if COBALT_RULE[0] in supporting:
         verdict = "Malicious"
@@ -1111,11 +1188,12 @@ def apply_baseline_and_verdict(report, profile):
         verdict = "Review"
         reason = "Required checks are incomplete: " + ", ".join(missing) + "."
         review = {"status": "technical_block", "checks": missing}
-    elif review_rules or pids:
+    elif review_rules or pids or structural:
         verdict = "Review"
-        reason = "The listed rule or process findings require evidence about their execution context."
+        reason = ("Process, Malfind and NetScan evidence aligned for the listed structural PIDs. Review the execution context."
+                  if structural else "The listed rule or process findings require evidence about their execution context.")
         review = {"status": "required", "case_key": f"{report['sha256']}:evidence_review",
-                  "rules": sorted(review_rules), "pids": pids}
+                  "rules": sorted(review_rules), "pids": sorted(set(pids) | set(structural or []))}
     elif (profile and profile.get("kernel_symbol_id") and platform == profile.get("platform")
           and comparison["status"] != "pass"):
         verdict = "Review"
@@ -1131,6 +1209,8 @@ def apply_baseline_and_verdict(report, profile):
         "supporting_rules": sorted(supporting), "supporting_indicators": indicators,
         "review_rules": sorted(review_rules), "correlated_pids": pids if correlated is not None else None,
     }
+    if use_structural:
+        report["decision_evidence"]["structural_process_pids"] = structural
     report["human_review"] = review
     report["baseline_comparison"] = comparison
 

@@ -1,50 +1,61 @@
 # Memory Dump Analysis
 
-Analyze saved memory dumps offline with Volatility-compatible plugins and YARA-X. The tool writes HTML, JSON and CSV reports. MemProcFS can optionally cross-check process IDs.
+Analyze saved memory dumps offline with Volatility-compatible plugins and YARA-X. The pipeline correlates process, memory, network, and signature evidence to classify each image as `Safe`, `Malicious`, or `Review`. It writes HTML, JSON, and CSV reports.
 
-## Setup on Windows
+## Analysis workflow
 
-Use Python 3.10 or newer from the repository root. Install the dependencies and make a Windows x64 `vol-rs.exe` and local Windows symbols available. The command below accepts the path to your engine. [vol-rs build and symbol setup](https://github.com/zxcvbbq/vol-rs)
+```mermaid
+flowchart LR
+    A["Memory image"] --> B["Info, PsList, PsScan, Malfind, NetScan"]
+    A --> C["YARA-X · 28 rules"]
+    C -->|"Ransomware rule pair matches"| D["FileScan"]
+    B --> E["Correlate evidence"]
+    C --> E
+    D --> E
+    F["Windows baseline"] --> E
+    E --> G["Safe · Malicious · Review"]
+    G --> H["HTML, JSON, CSV reports"]
+```
+
+PsList and PsScan identify processes and their lifetimes. Malfind and NetScan add memory and network evidence by PID, name, and timestamp. YARA-X scans each image once with the bundled set of **24 public rules and 4 project rules**. FileScan corroborates the ransomware rule pair with file-object counts. The Windows baseline checks the toolchain and evidence against a calibrated profile. [Rule catalog](final/rules/README.md)
+
+## Run on Windows
+
+Use Python 3.10 or newer, a Windows x64 `vol-rs.exe`, and local symbols that match the memory image. Run from the repository root and supply your own image and engine paths. [vol-rs build and symbol setup](https://github.com/zxcvbbq/vol-rs)
 
 ```powershell
 py -m venv .venv
 $python = '.\.venv\Scripts\python.exe'
 & $python -m pip install -r .\final\requirements.txt
-& $python .\poc_memory_rules.py -f '<path-to-memory-dump>' --volatility '<path-to-vol-rs.exe>' --output .\output
+& $python -I .\poc_memory_rules.py -f '<path-to-memory-image>' --volatility '<path-to-vol-rs.exe>' --output .\output
 ```
 
-The default scan compiles the bundled 15 rules once and scans each dump once. Open `output/<dump-name>/report.html`. The same directory contains `report.json` and plugin output in `raw/`. FileScan paths are processed in memory and the report records only aggregate evidence from that plugin. An input directory also produces `summary.html` and `summary.csv`. Use authorized dumps and keep detailed outputs local.
-
 | Option | Use |
-| --- | --- |
-| `--yara <file-or-folder>` | Supply a custom set of self-contained YARA rules |
-| `--memprocfs` | Cross-check process IDs using the optional `memprocfs` Python binding |
-| `--platform windows` or `--platform linux` | Set the OS when automatic detection cannot identify it |
-| `--baseline <profile.json>` | Compare with a custom profile |
-| `--baseline none` | Run without baseline comparison |
+|---|---|
+| `-f` | Analyze a memory image or a directory of images |
+| `--yara` | Supply a file or directory of self-contained YARA rules |
+| `--memprocfs` | Cross-check process IDs using the MemProcFS Python binding |
+| `--platform` | Select `windows` or `linux` for the input image |
+| `--baseline` | Select a JSON baseline profile |
 
-## Read the verdict
+Each image gets `report.html` and `report.json`. A directory scan adds `summary.html` and `summary.csv`. Use authorized memory images and store the images, plugin data, and detailed reports in an access-controlled location.
 
-| Verdict | Policy 5 behavior |
-| --- | --- |
-| `Malicious` | A verified Cobalt Strike pattern cluster, corroborated RedLine indicators, or a verified ransomware rule pair corroborated by Windows file objects meets the configured threshold. |
-| `Review/required` | Ambiguous evidence calls for a human assessment and receives a `case_key`. |
-| `Review/technical_block` | A required check is incomplete and there is insufficient positive evidence to decide. |
-| `Review/coverage_gap` | The applicable Windows profile could not validate the result. Check the report for the unmet condition. |
-| `Safe` | Required checks completed and configured indicators were below the decision thresholds. The default Windows profile also requires matching kernel, engine, policy, YARA-X version and rule hashes. |
+## Read the result
 
-## Tests and baseline demo
+| Result | Evidence or action |
+|---|---|
+| `Malicious` | A verified Cobalt Strike cluster, corroborated RedLine indicators, or the ransomware rule pair with matching FileScan evidence reaches the decision threshold |
+| `Safe` | Required checks complete, indicators stay below the decision thresholds, and the active profile passes |
+| `Review/required` | Assess the rules and PIDs grouped under the image's `case_key` |
+| `Review/technical_block` | Resolve the required checks listed in `human_review.checks` |
+| `Review/coverage_gap` | Review the image configuration against the baseline and collect corroborating evidence |
+
+## Evaluation
+
+The evaluation corpus contains six controls from a Windows desktop VM and five scenario-positive images. All **11 images** completed the required checks. The pipeline returned **6 `Safe`, 4 `Malicious`, and 1 `Review/coverage_gap`**. The public YARA rules flagged **3/5** scenario-positive images, and the project rules flagged **4/5**. The combined pipeline flagged **5/5**, including the image routed to review. [Classification results](final/baseline/windows_v7/results.json) · [YARA comparison](final/baseline/windows_v7/results.csv)
+
+Run the test suite from the repository root.
 
 ```powershell
 & $python -m unittest discover -s tests -v
-& $python -m final.baseline.windows_v6.demo
-```
-
-The demo reads saved counts and decisions from an 11-image regression run. Six controls came from one desktop VM and five images were labeled positive from their scenarios. The run classified six controls as `Safe` and four positives as `Malicious`. One positive remained `Review/coverage_gap` and no case entered the manual review queue. These counts describe the regression corpus. [Results](final/baseline/windows_v6/results.json) · [Profile](final/baseline/windows_v6/profile.json) · [Rule catalog](final/rules/README.md)
-
-To reproduce the baseline evaluation, place your authorized copies of the inputs at the relative paths in `final/baseline/windows_v6/samples.json`. Run the scanner over that corpus with the matching engine and local symbols. Then pass the local output directory to the evaluator and demo.
-
-```powershell
-& $python -m final.baseline.windows_v6.evaluate .\output
-& $python -m final.baseline.windows_v6.demo .\output
 ```

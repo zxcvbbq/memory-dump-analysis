@@ -149,7 +149,7 @@ class MemoryPipelineTests(unittest.TestCase):
             ([dict(parent, exited_utc="2023-01-01T00:00:15+00:00"), child], [region], [connection], {}, "Safe"),
             ([parent], [region], [connection], {}, "Safe"),
             ([parent, child], [dict(region, pid=13)], [connection], {}, "Safe"),
-            ([parent, child], [region], [connection], {"network": "error"}, "Safe"),
+            ([parent, child], [region], [connection], {"network": "error"}, "Review"),
             ([parent, child], [region], [connection], {"malfind": "error"}, "Review"),
         ):
             with self.subTest(processes=processes, findings=findings, connections=connections, statuses=statuses):
@@ -165,6 +165,74 @@ class MemoryPipelineTests(unittest.TestCase):
                 self.assertEqual(report["verdict"], expected)
                 self.assertEqual(report["decision_evidence"]["supporting_indicators"],
                                  [{"id": "REDLINE_PROCESS_MEMORY_NETWORK", "pid": 12}] if expected == "Malicious" else [])
+
+    def test_policy_six_correlates_process_memory_and_public_tcp_without_yara(self):
+        start = "2026-01-01T00:00:00+00:00"
+        later = "2026-01-01T00:00:10+00:00"
+        parent = {"pid": 20, "ppid": 4, "name": "worker.exe", "created_utc": start}
+        child = {"pid": 22, "ppid": 20, "name": "PowerShell.exe", "created_utc": later}
+        system = {"pid": 4, "name": "System", "created_utc": start}
+        region = {"type": "potential_executable_memory_region", "pid": "20", "process": "WORKER.exe"}
+        connection = {"pid": 20, "owner": "worker.exe", "protocol": "tcp", "state": "ESTABLISHED",
+                      "remote_address": "93.184.216.34", "remote_port": 443, "created_utc": later}
+        profile = {"decision_policy": 6, "rules": {"structural_process_must_be_zero": {"why": "test"},
+                                                  "network_scan_required": {"why": "test"}}}
+
+        def verdict(*, listed=(system, parent, child), scanned=(system, parent, child),
+                    findings=(region,), connections=(connection, connection), network="success",
+                    selected_profile=profile, expected=("Review", "required"), pids=(20,)):
+            report = {
+                "platform": "windows", "sha256": "fixture", "yara": {"status": "no_match"},
+                "volatility": {name: {"status": "success"} for name in ("info", "pslist", "psscan", "malfind")},
+                "baseline_metrics": {"pslist_processes": len(listed), "malfind_records": len(findings),
+                                     "correlated_psscan_only_malfind_pids": []},
+                "processes": {"pslist": list(listed), "psscan": list(scanned)}, "findings": findings,
+                "connections": connections,
+            }
+            report["volatility"]["network"] = {"status": network}
+            poc.apply_baseline_and_verdict(report, selected_profile)
+            self.assertEqual((report["verdict"], report["human_review"]["status"]), expected)
+            self.assertEqual(report["decision_evidence"].get("structural_process_pids"),
+                             None if pids is None else list(pids))
+            if expected[1] == "required":
+                self.assertEqual(report["human_review"]["case_key"], "fixture:evidence_review")
+                self.assertEqual(report["human_review"]["pids"], list(pids))
+                self.assertEqual(report["baseline_comparison"]["violations"], ["structural_process_must_be_zero"])
+            if expected[1] == "technical_block":
+                self.assertEqual(report["human_review"]["checks"], ["network"])
+
+        verdict()
+        verdict(listed=(system,), scanned=(system, parent))
+        verdict(network="error", expected=("Review", "technical_block"), pids=None)
+        verdict(selected_profile=None, network="error", expected=("Review", "technical_block"), pids=None)
+        safe = {"expected": ("Safe", "not_required"), "pids": ()}
+        verdict(listed=(system, parent), **safe)
+        verdict(listed=(system, parent, dict(child, created_utc="2025-12-31T23:59:59+00:00")),
+                scanned=(system, parent), **safe)
+        verdict(scanned=(system, parent, dict(parent, name="other.exe"), child), **safe)
+        verdict(scanned=(system, dict(parent, exited_utc=later), child), **safe)
+        verdict(findings=(dict(region, process="other.exe"),), **safe)
+        verdict(findings=(), **safe)
+        for overrides in ({"remote_address": "203.0.113.9"}, {"remote_address": "10.0.0.5"},
+                          {"remote_address": "ff02::1"}, {"remote_port": 0}, {"state": "CLOSE_WAIT"},
+                          {"created_utc": None}, {"created_utc": "2025-12-31T23:59:59+00:00"},
+                          {"owner": "other.exe"}, {"protocol": "udp"}):
+            with self.subTest(connection=overrides):
+                verdict(connections=(dict(connection, **overrides),), **safe)
+        verdict(connections=(), **safe)
+
+    def test_expanded_rules_match_profile_and_remain_reference_only(self):
+        profile = poc.load_baseline(poc.DEFAULT_BASELINE)
+        rules, details = poc.compile_yara(poc.DEFAULT_RULES)
+        self.assertIsNotNone(rules, details.get("error"))
+        self.assertEqual(details["rule_count"], profile["yara_rule_count"])
+        self.assertCountEqual([source["sha256"] for source in details["rule_sources"]], profile["yara_rule_sha256s"])
+        expansion = poc.DEFAULT_RULES / "forge-memory-expansion.yar"
+        rules, details = poc.compile_yara(expansion)
+        self.assertIsNotNone(rules, details.get("error"))
+        for rule in rules:
+            match = {"rule": rule.identifier, "source_sha256": details["rule_sources"][0]["sha256"]}
+            self.assertEqual(poc.yara_evidence(match, "windows")["role"], "reference_only")
 
     def test_ransomware_file_evidence_requires_repeated_notes_and_renamed_files(self):
         notes = [r"\Users\case\Docs\HOW_TO_DECRYPT.txt", r"\Users\case\Photos\HOW_TO_DECRYPT.txt"]
@@ -212,7 +280,8 @@ class MemoryPipelineTests(unittest.TestCase):
                     matches[0]["source_sha256"] = source_override
                 report = {
                     "platform": "windows", "sha256": "fixture", "yara": dict(scan, matches=matches),
-                    "volatility": {name: {"status": "success"} for name in ("info", "pslist", "psscan", "malfind")},
+                    "volatility": {name: {"status": "success"}
+                                   for name in ("info", "pslist", "psscan", "malfind", "network")},
                     "baseline_metrics": {"pslist_processes": 1, "malfind_records": 0,
                                          "correlated_psscan_only_malfind_pids": []},
                     "ransomware_file_artifacts": corroboration,
@@ -245,7 +314,7 @@ class MemoryPipelineTests(unittest.TestCase):
                     "baseline_metrics": {"pslist_processes": 110, "malfind_records": 2,
                                          "correlated_psscan_only_malfind_pids": []},
                 }
-                report["volatility"]["network"] = {"status": "error"}
+                report["volatility"]["network"] = {"status": "success", "records": 0}
                 poc.apply_baseline_and_verdict(report, profile)
                 self.assertEqual((report["verdict"], report["human_review"]["status"],
                                   report["baseline_comparison"]["status"]), expected)

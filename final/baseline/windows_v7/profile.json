@@ -1,10 +1,10 @@
 {
-  "version": 6,
+  "version": 7,
   "platform": "windows",
   "source": "Six Windows 10 Pro 19045.6466 x64 captures from one VMware desktop VM",
-  "design": "Only clean controls establish the profile. All 11 labeled Windows images are evaluated separately in results.json.",
+  "design": "Calibrated on six clean controls from one desktop VM. Results evaluate the same 11 images using retained Volatility evidence and a new YARA-X scan.",
   "samples": 6,
-  "decision_policy": 5,
+  "decision_policy": 6,
   "kernel_symbol_id": "F57E740B088E5056E8AF0772F1CC5BEB-1",
   "volatility_engine_sha256": "ccffb5ccf97520c35d588addd7bc772eb7e311060b1f7727b3d349e9457be931",
   "yara_engine_version": "1.25.0",
@@ -16,7 +16,8 @@
     "feec74ea8a3a8a8e4b7acd4250ece3b96b76e99f81343f78c56cf8d5c305fd85",
     "6eb5fb9f9aa4917f6aa10b46ad90eef7808c5074f583b0f8a7d485c25f68ea8b",
     "a73cbb018c94f42e10c708a8aa84e59fe42e49d06090719e5d5ae2c16a2cedfb",
-    "6c90a61728b07324c82b17f7bcdf34884e3ca69d17081e5f3adb57d6c0ef3033"
+    "6c90a61728b07324c82b17f7bcdf34884e3ca69d17081e5f3adb57d6c0ef3033",
+    "bc13dc8b49ac3a655944b8add85a5ec234b3603bebfcc5f69367c1ef7c14ea45"
   ],
   "rules": {
     "rated_yara_must_be_zero": {
@@ -27,6 +28,12 @@
     },
     "correlated_psscan_only_malfind_must_be_zero": {
       "why": "All six clean controls had zero PIDs found only by PsScan, without a recorded exit time, and also flagged by Malfind."
+    },
+    "network_scan_required": {
+      "why": "All six clean controls completed NetScan. Zero records after a successful scan is a valid result."
+    },
+    "structural_process_must_be_zero": {
+      "why": "No clean control had a PID meeting the process, Malfind and established public TCP correlation."
     }
   },
   "tolerance_interval": {
@@ -36,5 +43,6 @@
     "hi": 118,
     "used_for_decision": false,
     "note": "Descriptive counts from one VMware desktop VM."
-  }
+  },
+  "yara_rule_count": 28
 }
